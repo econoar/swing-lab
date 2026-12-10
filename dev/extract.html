@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>extract</title></head>
+<body>
+<video id="v" muted playsinline style="width:320px"></video>
+<script type="module">
+import { loadLandmarker, FrameSource, probeFps, track } from '../docs/js/pose.js';
+const q = new URLSearchParams(location.search);
+window.__run = async (src, model, opts = {}) => {
+  const t0 = performance.now();
+  const blob = await (await fetch(src)).blob();
+  const v = document.getElementById('v');
+  v.src = URL.createObjectURL(blob);
+  await new Promise((r, j) => { v.onloadeddata = r; v.onerror = () => j(new Error('video error ' + (v.error && v.error.message))); });
+  const fps = (await probeFps(v)) || 30;
+  const entry = await loadLandmarker(model, null, !!opts.cpu);
+  const t1 = performance.now();
+  const source = new FrameSource(v, opts.maxSide || 720);
+  const rate = opts.rate || Math.min(fps, 60);
+  const start = opts.start || 0, end = Math.min(opts.end || v.duration, v.duration);
+  const times = [];
+  for (let i = 0; start + (i + 0.5) / rate < end; i++) times.push(start + (i + 0.5) / rate);
+  const frames = await track({ source, entry, times });
+  const t2 = performance.now();
+  const r3 = (x) => Math.round(x * 1e4) / 1e4;
+  return {
+    src, model, delegate: entry.delegate, fps, rate, width: v.videoWidth, height: v.videoHeight, duration: v.duration,
+    loadMs: Math.round(t1 - t0), trackMs: Math.round(t2 - t1), n: frames.length,
+    frames: frames.map(f => ({ t: r3(f.t), lm: f.lm ? Array.from(f.lm, r3) : null, wl: f.wl ? Array.from(f.wl, r3) : null })),
+  };
+};
+window.__ready = true;
+</script>
+</body></html>

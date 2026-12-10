@@ -1,0 +1,458 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Golf swing lab</title>
+<meta name="claude:search" content="A golf swing analyzer that runs in the browser. Pick a phone video of a swing and it tracks the body frame by frame, finds address, top and impact, and measures tempo, head movement, hip movement, spine angle and knee flex, then marks each check like a scorecard with a drill for anything that is off. Shows a slow-motion replay with a skeleton overlay, live charts and key positions. Also called a swing breakdown or swing analysis tool.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@600;700;800;900&family=Chivo:wght@400;500;700&family=Chivo+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root {
+  /* Layout idea: a scorecard on cool paper. One dark console holds the video and its live read-outs;
+     everything measured is set in mono, everything named is set in tall condensed caps. */
+  --paper: #eceee6;
+  --card: #f8f9f4;
+  --ink: #121a15;
+  --muted: #56625a;
+  --rule: #cdd4c8;
+  --accent: #2443c9;
+  --accent-ink: #ffffff;
+  --good: #1b7445; --good-bg: #dcefe2;
+  --watch: #9a5f0c; --watch-bg: #f6e9cf;
+  --work: #bb3526; --work-bg: #f8ddd7;
+  --stage: #0c110f; --stage-2: #141b17; --stage-ink: #eef2ea; --stage-muted: #93a097; --stage-rule: #28322c;
+  --back: #77bdff; --down: #ff8552; --lead: #ffd24a;
+  --display: "Big Shoulders Display", "Arial Narrow", "Helvetica Neue", Arial, sans-serif;
+  --body: "Chivo", "Helvetica Neue", Arial, sans-serif;
+  --mono: "Chivo Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --paper: #0f1412; --card: #171d1a; --ink: #e8ece5; --muted: #9aa59d; --rule: #2b342f;
+    --accent: #9aabff; --accent-ink: #0b1020;
+    --good: #66c890; --good-bg: #15301f; --watch: #e4b55a; --watch-bg: #33290f; --work: #f2877a; --work-bg: #3b1c17;
+    --stage: #070a09; --stage-2: #101613;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --paper: #0f1412; --card: #171d1a; --ink: #e8ece5; --muted: #9aa59d; --rule: #2b342f;
+  --accent: #9aabff; --accent-ink: #0b1020;
+  --good: #66c890; --good-bg: #15301f; --watch: #e4b55a; --watch-bg: #33290f; --work: #f2877a; --work-bg: #3b1c17;
+  --stage: #070a09; --stage-2: #101613;
+  color-scheme: dark;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  background: var(--paper); color: var(--ink);
+  font: 400 16px/1.5 var(--body);
+  -webkit-text-size-adjust: 100%;
+}
+h1, h2, h3, h4, p, ul, ol, figure { margin: 0; }
+button, input, select { font: inherit; color: inherit; }
+[hidden] { display: none !important; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.page { max-width: 1180px; margin: 0 auto; padding: 20px 20px 72px; display: flex; flex-direction: column; gap: 28px; }
+
+/* ---------- masthead ---------- */
+.masthead { display: flex; align-items: baseline; justify-content: space-between; gap: 12px 24px; flex-wrap: wrap; border-bottom: 2px solid var(--ink); padding-bottom: 10px; }
+.wordmark { font: 900 30px/1 var(--display); letter-spacing: 0.04em; text-transform: uppercase; display: flex; align-items: center; gap: 10px; }
+.wordmark svg { width: 22px; height: 26px; flex: none; }
+.promise { font: 400 12px/1.4 var(--mono); color: var(--muted); max-width: 46ch; }
+
+/* ---------- intake ---------- */
+.intake { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 28px 44px; align-items: start; border-radius: 4px; }
+.intake.over { outline: 2px dashed var(--accent); outline-offset: 10px; }
+.intake h1 { font: 800 clamp(40px, 6.4vw, 76px)/0.92 var(--display); text-transform: uppercase; letter-spacing: 0.005em; text-wrap: balance; }
+.lede { margin-top: 14px; max-width: 54ch; color: var(--muted); }
+.pick { margin-top: 20px; display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.pick-note { font: 400 13px var(--mono); color: var(--muted); }
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 0 18px;
+  border: 1.5px solid var(--ink); border-radius: 3px; background: transparent; color: var(--ink);
+  font: 700 15px/1 var(--body); cursor: pointer; text-decoration: none;
+}
+.btn:hover { background: color-mix(in srgb, var(--ink) 8%, transparent); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); min-height: 52px; padding: 0 24px; font-size: 17px; }
+.btn.primary:hover { filter: brightness(1.08); }
+.btn.small { min-height: 36px; padding: 0 12px; font-size: 13px; }
+.btn[disabled] { opacity: 0.5; cursor: default; }
+.pick input:focus-visible + label, input.sr:focus-visible + label { outline: 2px solid var(--accent); outline-offset: 3px; }
+
+.setup { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 18px; padding: 18px; border: 1px solid var(--rule); background: var(--card); border-radius: 4px; }
+.field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.field.wide { grid-column: 1 / -1; }
+.field > span, .field > legend, .label { font: 500 11px/1.2 var(--mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); padding: 0; }
+fieldset.field { border: 0; padding: 0; margin: 0; }
+.seg { display: flex; border: 1.5px solid var(--ink); border-radius: 3px; overflow: hidden; }
+.seg label { flex: 1; min-width: 0; text-align: center; padding: 9px 6px; font: 500 13px/1.2 var(--body); cursor: pointer; border-left: 1.5px solid var(--ink); }
+.seg label:first-of-type { border-left: 0; }
+.seg input { position: absolute; opacity: 0; pointer-events: none; }
+.seg input:checked + label { background: var(--ink); color: var(--paper); }
+.seg input:focus-visible + label { outline: 2px solid var(--accent); outline-offset: -4px; }
+.field select, .field input[type="number"] { height: 40px; border: 1.5px solid var(--ink); border-radius: 3px; background: var(--card); padding: 0 10px; min-width: 0; width: 100%; font: 400 14px var(--body); }
+.pair { display: flex; gap: 8px; }
+.pair select { width: auto; flex: none; }
+.setup-note { grid-column: 1 / -1; font: 400 12px/1.5 var(--mono); color: var(--muted); }
+
+/* ---------- working ---------- */
+.working { display: grid; grid-template-columns: minmax(0, 300px) minmax(0, 1fr); gap: 24px; align-items: center; padding: 20px; background: var(--stage); color: var(--stage-ink); border-radius: 6px; }
+.working canvas { width: 100%; height: auto; background: #000; border-radius: 3px; display: block; aspect-ratio: 16 / 9; }
+.working h2 { font: 800 34px/1 var(--display); text-transform: uppercase; }
+.working p { margin-top: 8px; font: 400 13px/1.5 var(--mono); color: var(--stage-muted); min-height: 2.9em; }
+.bar { margin-top: 14px; height: 6px; background: var(--stage-rule); border-radius: 3px; overflow: hidden; }
+.bar i { display: block; height: 100%; width: 0; background: var(--lead); }
+.working .btn { margin-top: 16px; border-color: var(--stage-ink); color: var(--stage-ink); }
+
+.problem { padding: 18px 20px; border: 1.5px solid var(--work); background: var(--work-bg); border-radius: 4px; }
+.problem h2 { font: 800 26px/1.05 var(--display); text-transform: uppercase; }
+.problem p { margin-top: 6px; max-width: 70ch; }
+
+/* ---------- result head ---------- */
+.result { display: flex; flex-direction: column; gap: 28px; }
+.result-head { display: flex; flex-direction: column; gap: 10px; }
+.kicker { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.pill { display: inline-flex; align-items: center; min-height: 26px; padding: 0 10px; border-radius: 13px; border: 1px solid var(--rule); font: 500 11px/1 var(--mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); background: var(--card); }
+.pill.example { background: var(--lead); border-color: var(--lead); color: #1b1a10; }
+.pill.take { cursor: pointer; }
+.pill.take[aria-pressed="true"] { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+#verdict { font: 800 clamp(30px, 4.4vw, 50px)/0.98 var(--display); text-transform: uppercase; text-wrap: balance; max-width: 24ch; }
+.notes { list-style: none; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.notes li { font-size: 14px; color: var(--muted); padding-left: 14px; border-left: 3px solid var(--watch); max-width: 86ch; }
+
+/* ---------- console: stage + live ---------- */
+.console { background: var(--stage); color: var(--stage-ink); border-radius: 6px; display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(280px, 1fr); }
+.player { padding: 16px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.stage-wrap { display: flex; justify-content: center; }
+.stage { position: relative; background: #000; border-radius: 3px; overflow: hidden; }
+.stage video, .stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.stage video { object-fit: contain; }
+.scrub { position: relative; height: 30px; }
+.bands { position: absolute; left: 0; right: 0; top: 11px; height: 8px; border-radius: 4px; overflow: hidden; background: var(--stage-rule); }
+.bands i { position: absolute; top: 0; bottom: 0; }
+.bands .p1 { background: var(--back); } .bands .p2 { background: var(--down); } .bands .p3 { background: #7d8a81; }
+.scrub input { position: absolute; inset: 0; width: 100%; height: 30px; margin: 0; background: transparent; -webkit-appearance: none; appearance: none; cursor: pointer; }
+.scrub input::-webkit-slider-runnable-track { background: transparent; height: 30px; }
+.scrub input::-moz-range-track { background: transparent; height: 30px; }
+.scrub input::-webkit-slider-thumb { -webkit-appearance: none; width: 4px; height: 26px; margin-top: 2px; background: var(--stage-ink); border-radius: 2px; box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.5); }
+.scrub input::-moz-range-thumb { width: 4px; height: 26px; background: var(--stage-ink); border: 0; border-radius: 2px; box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.5); }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font: 400 11px/1.3 var(--mono); color: var(--stage-muted); }
+.legend span::before { content: ""; display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 5px; background: var(--stage-rule); vertical-align: -1px; }
+.legend .l1::before { background: var(--back); } .legend .l2::before { background: var(--down); } .legend .l3::before { background: #7d8a81; }
+.controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.cbtn { min-width: 44px; min-height: 40px; padding: 0 12px; border: 1px solid var(--stage-rule); border-radius: 3px; background: var(--stage-2); color: var(--stage-ink); font: 500 13px/1 var(--mono); cursor: pointer; }
+.cbtn:hover { border-color: var(--stage-muted); }
+.cbtn.main { background: var(--stage-ink); color: var(--stage); border-color: var(--stage-ink); min-width: 84px; font-weight: 600; }
+.cbtn[aria-pressed="true"] { border-color: var(--lead); color: var(--lead); }
+.controls select { min-height: 40px; border: 1px solid var(--stage-rule); border-radius: 3px; background: var(--stage-2); color: var(--stage-ink); padding: 0 8px; font: 500 13px var(--mono); }
+.controls .gap { flex: 1; }
+
+.live { border-left: 1px solid var(--stage-rule); padding: 18px; display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.live .label { color: var(--stage-muted); }
+#phase { font: 900 clamp(40px, 5vw, 60px)/0.9 var(--display); text-transform: uppercase; letter-spacing: 0.01em; min-height: 1.8em; display: flex; align-items: flex-start; }
+#clock { font: 400 13px var(--mono); color: var(--stage-muted); margin-top: -6px; }
+.tempo { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; border-top: 1px solid var(--stage-rule); padding-top: 14px; }
+.tempo b { font: 600 28px/1 var(--mono); font-variant-numeric: tabular-nums; }
+.tempo span { font: 400 12px var(--mono); color: var(--stage-muted); }
+.plot { border-top: 1px solid var(--stage-rule); padding-top: 12px; }
+.plot header { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.plot header b { font: 600 15px var(--mono); font-variant-numeric: tabular-nums; }
+.chart svg { width: 100%; height: auto; display: block; margin-top: 4px; }
+.chart .grid { stroke: var(--stage-rule); stroke-width: 1; }
+.chart .grid.zero { stroke: var(--stage-muted); }
+.chart .tick, .chart .marklabel { font: 400 9px var(--mono); fill: var(--stage-muted); }
+.chart .band { fill: rgba(102, 200, 144, 0.13); }
+.chart .mark { stroke: var(--stage-muted); stroke-width: 1; stroke-dasharray: 2 3; }
+.chart .line { fill: none; stroke: var(--lead); stroke-width: 2; stroke-linejoin: round; }
+.chart .area { fill: rgba(255, 210, 74, 0.1); stroke: none; }
+.chart .playhead { stroke: var(--stage-ink); stroke-width: 1.5; }
+.chart .dot { fill: var(--stage-ink); }
+.angles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; border-top: 1px solid var(--stage-rule); padding-top: 12px; }
+.angles div { display: flex; flex-direction: column; gap: 2px; }
+.angles b { font: 600 20px/1.1 var(--mono); font-variant-numeric: tabular-nums; }
+.fill { list-style: none; margin: 0; padding: 12px 0 0; border-top: 1px solid var(--stage-rule); display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 6px 12px; }
+.fill li { display: flex; align-items: center; gap: 8px; font: 400 12px/1.3 var(--mono); color: var(--stage-muted); }
+.fill li i { flex: none; width: 12px; height: 12px; border: 1.5px solid var(--stage-muted); border-radius: 50%; }
+.fill li.on { color: var(--stage-ink); }
+.fill li.on.good i { background: #66c890; border-color: #66c890; }
+.fill li.on.watch i { background: #e4b55a; border-color: #e4b55a; border-radius: 2px; }
+.fill li.on.work i { background: #f2877a; border-color: #f2877a; border-radius: 2px; }
+.fill li.on.info i { border-style: dashed; }
+
+/* ---------- key positions ---------- */
+.section-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; border-bottom: 2px solid var(--ink); padding-bottom: 8px; }
+.section-head h2 { font: 800 30px/1 var(--display); text-transform: uppercase; }
+.section-head p { font: 400 12px/1.4 var(--mono); color: var(--muted); }
+.keys { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-top: 16px; }
+.keycard { border: 1px solid var(--rule); background: var(--card); border-radius: 4px; overflow: hidden; display: flex; flex-direction: column; text-align: left; padding: 0; cursor: pointer; color: inherit; }
+.keycard:hover { border-color: var(--ink); }
+.keycard canvas { width: 100%; height: auto; display: block; background: var(--stage); }
+.keycard .body { padding: 12px 14px 14px; display: flex; flex-direction: column; gap: 8px; }
+.keycard h3 { font: 800 24px/1 var(--display); text-transform: uppercase; display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.keycard h3 small { font: 400 12px var(--mono); color: var(--muted); text-transform: none; }
+.keycard dl { margin: 0; display: grid; grid-template-columns: 1fr auto; gap: 3px 12px; font: 400 13px/1.4 var(--mono); }
+.keycard dt { color: var(--muted); }
+.keycard dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+
+/* ---------- scorecard ---------- */
+.key { display: flex; flex-wrap: wrap; gap: 6px 18px; font: 400 12px/1.4 var(--mono); color: var(--muted); align-items: center; }
+.key span { display: inline-flex; align-items: center; gap: 7px; }
+.mark { flex: none; width: 30px; height: 30px; display: grid; place-items: center; font: 600 13px/1 var(--mono); border: 2px solid var(--muted); color: var(--muted); }
+.mark.good { border-color: var(--good); color: var(--good); border-radius: 50%; }
+.mark.watch { border-color: var(--watch); color: var(--watch); }
+.mark.work { border-color: var(--work); color: var(--work); outline: 2px solid var(--work); outline-offset: 2px; }
+.mark.info { border-style: dashed; }
+.key .mark { width: 16px; height: 16px; border-width: 1.5px; }
+.key .mark.work { outline-width: 1.5px; outline-offset: 1.5px; margin-right: 3px; }
+.checks { display: flex; flex-direction: column; }
+.check { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; gap: 6px 16px; padding: 20px 0; border-bottom: 1px solid var(--rule); align-items: start; }
+.check.first { background: var(--card); margin: 12px -14px 0; padding: 18px 14px; border: 1.5px solid var(--ink); border-radius: 4px; }
+.check .mark { margin-top: 2px; }
+.check h3 { font: 800 26px/1 var(--display); text-transform: uppercase; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.check h3 em { font: 600 10px/1 var(--mono); font-style: normal; letter-spacing: 0.08em; background: var(--ink); color: var(--paper); padding: 4px 7px; border-radius: 2px; }
+.check .value { font: 600 24px/1 var(--mono); font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+.check .value small { display: block; margin-top: 5px; font: 500 10px/1 var(--mono); letter-spacing: 0.08em; text-transform: uppercase; }
+.check.good .value small { color: var(--good); } .check.watch .value small { color: var(--watch); } .check.work .value small { color: var(--work); } .check.info .value small { color: var(--muted); }
+.check .detail { grid-column: 2 / -1; font: 400 13px/1.5 var(--mono); color: var(--muted); }
+.check .gauge { grid-column: 2 / -1; }
+.check .say { grid-column: 2 / -1; max-width: 68ch; }
+.gauge { position: relative; height: 10px; background: color-mix(in srgb, var(--ink) 10%, transparent); border-radius: 5px; margin: 4px 0 2px; max-width: 520px; }
+.gauge .zone { position: absolute; top: 0; bottom: 0; background: var(--good); opacity: 0.35; border-radius: 5px; }
+.gauge .pin { position: absolute; top: -5px; bottom: -5px; width: 4px; margin-left: -2px; background: var(--ink); border-radius: 2px; }
+.drill { grid-column: 2 / -1; max-width: 68ch; padding: 12px 14px; border-left: 4px solid var(--accent); background: color-mix(in srgb, var(--accent) 7%, transparent); border-radius: 0 3px 3px 0; }
+.drill b { display: block; font: 500 11px/1.2 var(--mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); margin-bottom: 4px; }
+.extra { font: 400 13px/1.5 var(--mono); color: var(--muted); padding-top: 14px; }
+
+/* ---------- coach, baseline, guide ---------- */
+.two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px 44px; }
+.panel { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.panel > p { max-width: 60ch; }
+.row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.fine { font: 400 12px/1.5 var(--mono); color: var(--muted); }
+#coachOut { border: 1px solid var(--rule); background: var(--card); border-radius: 4px; padding: 16px; display: flex; flex-direction: column; gap: 8px; }
+#coachOut h4 { font: 800 20px/1 var(--display); text-transform: uppercase; margin-top: 6px; }
+#coachOut h4:first-child { margin-top: 0; }
+#coachOut p { max-width: 64ch; white-space: pre-wrap; }
+#copyBox { width: 100%; min-height: 150px; font: 400 12px/1.5 var(--mono); border: 1px solid var(--rule); background: var(--card); color: var(--ink); padding: 10px; border-radius: 3px; }
+.tablewrap { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font: 400 13px/1.4 var(--mono); font-variant-numeric: tabular-nums; }
+th, td { text-align: right; padding: 8px 10px; border-bottom: 1px solid var(--rule); white-space: nowrap; }
+th:first-child, td:first-child { text-align: left; }
+th { font-weight: 500; font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); border-bottom: 2px solid var(--ink); }
+.guide ol { padding-left: 20px; display: flex; flex-direction: column; gap: 8px; max-width: 62ch; }
+.guide li::marker { font: 600 13px var(--mono); color: var(--muted); }
+
+/* ---------- narrow ---------- */
+@media (max-width: 900px) {
+  .intake, .console, .two { grid-template-columns: minmax(0, 1fr); }
+  .live { border-left: 0; border-top: 1px solid var(--stage-rule); }
+  #phase { min-height: 0; }
+}
+@media (max-width: 620px) {
+  .page { padding: 16px 16px 56px; gap: 24px; }
+  .keys { grid-template-columns: minmax(0, 1fr); }
+  .keycard { flex-direction: row; }
+  .keycard canvas { width: 42%; height: auto; align-self: stretch; object-fit: cover; }
+  .keycard .body { flex: 1; min-width: 0; }
+  .working { grid-template-columns: minmax(0, 1fr); }
+  .check { grid-template-columns: 30px minmax(0, 1fr); }
+  .check .value { grid-column: 2; text-align: left; display: flex; align-items: baseline; gap: 10px; }
+  .check .value small { margin: 0; }
+  .check.first { margin-left: -8px; margin-right: -8px; padding: 16px 8px; }
+}
+@media (max-width: 420px) {
+  .setup { grid-template-columns: minmax(0, 1fr); }
+}
+</style>
+</head>
+<body>
+<div class="page">
+
+  <header class="masthead">
+    <div class="wordmark">
+      <svg viewBox="0 0 22 26" aria-hidden="true"><path d="M4 1v24" stroke="currentColor" stroke-width="2.4" fill="none" stroke-linecap="round"/><path d="M5.5 2.5 20 7 5.5 12z" fill="var(--accent)"/></svg>
+      Swing Lab
+    </div>
+    <p class="promise">Tracking runs on this device. Your video is not uploaded.</p>
+  </header>
+
+  <section class="intake" id="intake">
+    <div>
+      <h1>One swing, frame by frame, with numbers.</h1>
+      <p class="lede">Film a swing on your phone and pick the clip. You get tempo, head, hip, spine and knee measurements at address, the top and impact, and a drill for whatever is off.</p>
+      <div class="pick">
+        <input type="file" id="file" accept="video/*" class="sr">
+        <label class="btn primary" for="file">Choose a swing video</label>
+        <span class="pick-note">or drop one anywhere here</span>
+      </div>
+    </div>
+
+    <form class="setup" id="setup">
+      <fieldset class="field wide">
+        <legend>Camera view</legend>
+        <div class="seg">
+          <input type="radio" name="view" id="viewAuto" value="auto" checked><label for="viewAuto">Detect</label>
+          <input type="radio" name="view" id="viewDtl" value="dtl"><label for="viewDtl">Down the line</label>
+          <input type="radio" name="view" id="viewFo" value="fo"><label for="viewFo">Face on</label>
+        </div>
+      </fieldset>
+      <fieldset class="field wide">
+        <legend>Golfer</legend>
+        <div class="seg">
+          <input type="radio" name="hand" id="handAuto" value="auto" checked><label for="handAuto">Detect</label>
+          <input type="radio" name="hand" id="handR" value="R"><label for="handR">Right-handed</label>
+          <input type="radio" name="hand" id="handL" value="L"><label for="handL">Left-handed</label>
+        </div>
+      </fieldset>
+      <label class="field"><span>Club</span>
+        <select id="optClub">
+          <option value="">Not set</option><option>Driver</option><option>Fairway wood</option><option>Hybrid</option>
+          <option>Long iron</option><option>Mid iron</option><option>Short iron</option><option>Wedge</option>
+        </select>
+      </label>
+      <div class="field"><span id="heightLabel">Your height</span>
+        <div class="pair">
+          <input type="number" id="optHeight" inputmode="decimal" min="36" max="230" step="0.5" placeholder="optional" aria-labelledby="heightLabel">
+          <select id="optUnits" aria-label="Height units"><option value="in">in</option><option value="cm">cm</option></select>
+        </div>
+      </div>
+      <label class="field"><span>Tracking</span>
+        <select id="optDetail"><option value="auto">Best for this device</option><option value="heavy">Most precise</option><option value="full">Faster</option></select>
+      </label>
+      <label class="field"><span>Recorded in slow motion</span>
+        <select id="optSlow"><option value="1">No, normal speed</option><option value="2">2× slow</option><option value="4">4× slow</option><option value="8">8× slow</option></select>
+      </label>
+      <p class="setup-note">Height turns percentages into inches or centimetres. Slow motion only changes the tempo timing.</p>
+    </form>
+  </section>
+
+  <section class="working" id="work" hidden aria-live="polite">
+    <canvas id="workCanvas" width="640" height="360"></canvas>
+    <div>
+      <h2 id="workTitle">Opening your video</h2>
+      <p id="workNote"></p>
+      <div class="bar"><i id="workBar"></i></div>
+      <button type="button" class="btn small" id="workStop">Stop</button>
+    </div>
+  </section>
+
+  <section class="problem" id="problem" hidden role="alert">
+    <h2 id="problemTitle"></h2>
+    <p id="problemText"></p>
+  </section>
+
+  <section class="result" id="result" hidden>
+    <div class="result-head">
+      <div class="kicker" id="kicker"></div>
+      <h2 id="verdict"></h2>
+      <ul class="notes" id="notes"></ul>
+    </div>
+
+    <div class="console">
+      <div class="player">
+        <div class="stage-wrap"><div class="stage" id="stage">
+          <video id="video" playsinline muted preload="auto" disablepictureinpicture></video>
+          <canvas id="overlay"></canvas>
+        </div></div>
+        <div class="scrub">
+          <div class="bands" id="bands"></div>
+          <input type="range" id="scrub" min="0" max="1000" value="0" step="1" aria-label="Position in the swing">
+        </div>
+        <div class="legend"><span>Address</span><span class="l1">Backswing</span><span class="l2">Downswing</span><span class="l3">Follow-through</span></div>
+        <div class="controls">
+          <button type="button" class="cbtn main" id="play">Play</button>
+          <button type="button" class="cbtn" id="stepBack" aria-label="Back one frame">−1</button>
+          <button type="button" class="cbtn" id="stepFwd" aria-label="Forward one frame">+1</button>
+          <select id="speed" aria-label="Playback speed">
+            <option value="1">1×</option><option value="0.5" selected>½×</option><option value="0.25">¼×</option><option value="0.125">⅛×</option>
+          </select>
+          <span class="gap"></span>
+          <button type="button" class="cbtn" id="tSkeleton" aria-pressed="true">Skeleton</button>
+          <button type="button" class="cbtn" id="tPath" aria-pressed="true">Hand path</button>
+          <button type="button" class="cbtn" id="tRefs" aria-pressed="true">Start marks</button>
+        </div>
+        <div class="angles" id="angles"></div>
+        <ul class="fill" id="fill"></ul>
+      </div>
+
+      <aside class="live" aria-label="Live read-outs">
+        <div>
+          <div class="label">Phase</div>
+          <div id="phase">Address</div>
+        </div>
+        <div id="clock"></div>
+        <div class="tempo"><b id="tempoRatio"></b><span id="tempoSplit"></span></div>
+        <div class="plot"><header><span class="label" id="plotATitle"></span><b id="plotAVal"></b></header><div id="plotA"></div></div>
+        <div class="plot"><header><span class="label" id="plotBTitle"></span><b id="plotBVal"></b></header><div id="plotB"></div></div>
+      </aside>
+    </div>
+
+    <section>
+      <div class="section-head"><h2>Key positions</h2><p>Tap one to jump there.</p></div>
+      <div class="keys" id="keys"></div>
+    </section>
+
+    <section>
+      <div class="section-head">
+        <h2>Scorecard</h2>
+        <div class="key">
+          <span><i class="mark good"></i>on target</span>
+          <span><i class="mark watch"></i>worth a look</span>
+          <span><i class="mark work"></i>work on this</span>
+        </div>
+      </div>
+      <div class="checks" id="checks"></div>
+      <p class="extra" id="extra"></p>
+    </section>
+
+    <section class="two">
+      <div class="panel" id="coach">
+        <div class="section-head"><h2>Take it further</h2></div>
+        <p id="coachLede">Copy the numbers for your coach, or paste them into a chat with Claude and ask for a short practice plan.</p>
+        <div class="row">
+          <button type="button" class="btn" id="coachBtn" hidden>Ask Claude for a practice plan</button>
+          <button type="button" class="btn" id="coachStop" hidden>Stop</button>
+          <button type="button" class="btn" id="copyBtn">Copy the numbers</button>
+        </div>
+        <p class="fine" id="coachFine" hidden></p>
+        <div id="coachOut" hidden></div>
+        <textarea id="copyBox" hidden readonly aria-label="Swing numbers"></textarea>
+      </div>
+      <div class="panel" id="baseline" hidden>
+        <div class="section-head"><h2>Your baseline</h2><p id="baselineCount"></p></div>
+        <div class="tablewrap"><table id="baselineTable"></table></div>
+        <div class="row"><span class="fine">Kept in this browser only.</span><button type="button" class="btn small" id="baselineClear">Clear saved swings</button></div>
+      </div>
+    </section>
+  </section>
+
+  <section class="two guide">
+    <div class="panel">
+      <div class="section-head"><h2>Filming for good numbers</h2></div>
+      <ol>
+        <li>Prop the phone up at about hip height. A moving camera moves every measurement.</li>
+        <li>Stand it 8 to 10 feet away so your whole body, feet included, stays in the picture all the way to the finish.</li>
+        <li>Down the line: directly behind your hands, pointing along the target line. Face on: square to your chest, level with the ball.</li>
+        <li>Record at 60 frames a second if your phone offers it. The downswing lasts about a quarter of a second.</li>
+        <li>Start recording before you settle over the ball. The still address position is the reference for everything else.</li>
+      </ol>
+    </div>
+    <div class="panel">
+      <div class="section-head"><h2>What this can and cannot see</h2></div>
+      <p>Everything is measured from one camera in two dimensions, by tracking 33 points on your body. Expect roughly ±1% of your height on distances and ±3° on angles, more if the camera is off-square or the light is poor.</p>
+      <p>It does not see the club, the ball or your grip. Treat one swing as a snapshot: the pattern across several swings is what is worth taking to a coach.</p>
+      <p class="fine">Body tracking by <a href="https://ai.google.dev/edge/mediapipe/solutions/vision/pose_landmarker">MediaPipe Pose Landmarker</a>. The tracker downloads from jsDelivr and Google the first time you analyse a video; the video itself stays on this device.</p>
+    </div>
+  </section>
+
+</div>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
