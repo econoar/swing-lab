@@ -225,6 +225,7 @@ export function diagnose(m, U, w) {
       const extra = [];
       if (lift > 6) extra.push(`your chest lifts ${deg(lift)}`);
       if (rise > 1.5) extra.push(`your head comes up ${U.dist(rise)}`);
+      if (rise > 1.5) base.rows.push({ label: 'Head height at impact', value: `${U.dist(rise)} higher than at setup`, want: `Good: level, or up to ${U.dist(4.5)} lower`, g: { min: -10, max: 8, lo: -4.5, hi: 1.5, v: rise } });
       if (lift > 6) base.rows.push({ label: 'Forward bend, setup to impact', value: `${deg(m.spine.address)} → ${deg(m.spine.impact)}`, want: 'Good: within about 6° of setup', g: { min: -20, max: 20, lo: -6, hi: 6, v: -lift } });
       add({
         ...base, aka: 'early extension',
@@ -305,9 +306,9 @@ export function diagnose(m, U, w) {
     const status = soften(worse(sHead, sBend));
     const rows = [{ label: 'Head height at impact', value: U.tiny(v) ? 'level with setup' : `${U.dist(v)} ${v > 0 ? 'higher' : 'lower'} than at setup`, want: `Good: level, or up to ${U.dist(4.5)} lower`, g: { min: -10, max: 8, lo: -4.5, hi: 1.5, v } }];
     if (!fo) rows.push({ label: 'Forward bend, setup to impact', value: `${deg(m.spine.address)} → ${deg(m.spine.impact)}`, want: 'Good: within about 6° of setup', g: { min: -20, max: 20, lo: -6, hi: 6, v: d } });
-    const base = { id: 'level', topic: 'Height through impact', show: fo || ORDER[sHead] >= ORDER[sBend] ? 'headHeight' : 'posture', at: 'impact', when: 'At impact', order: 7, status, v, rows, misses: rising ? ['thin'] : ['fat'] };
+    const base = { id: 'level', topic: 'Head height', show: fo || ORDER[sHead] >= ORDER[sBend] ? 'headHeight' : 'posture', at: 'impact', when: 'At impact', order: 7, status, v, rows, misses: rising ? ['thin'] : ['fat'] };
     if (status === 'good' || status === 'info') {
-      add({ ...base, name: 'You keep your height', saw: `Your head is ${U.tiny(v) ? 'level with where it started' : `${U.dist(v)} ${v > 0 ? 'higher' : 'lower'} than at setup`} at impact${fo ? '' : ` and you keep your forward bend (${deg(m.spine.address)} at setup, ${deg(m.spine.impact)} at impact)`}. A small drop on the way down is normal.` });
+      add({ ...base, name: 'Your head stays level', saw: `Your head is ${U.tiny(v) ? 'level with where it started' : `${U.dist(v)} ${v > 0 ? 'higher' : 'lower'} than at setup`} at impact${fo ? '' : ` and you keep your forward bend (${deg(m.spine.address)} at setup, ${deg(m.spine.impact)} at impact)`}. A small drop on the way down is normal.` });
     } else if (rising && stoodUp) {
       // already told as part of the hips pushing in: one fault, not two
     } else if (rising) {

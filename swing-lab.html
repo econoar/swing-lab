@@ -898,6 +898,7 @@ function diagnose(m, U, w) {
       const extra = [];
       if (lift > 6) extra.push(`your chest lifts ${deg(lift)}`);
       if (rise > 1.5) extra.push(`your head comes up ${U.dist(rise)}`);
+      if (rise > 1.5) base.rows.push({ label: "Head height at impact", value: `${U.dist(rise)} higher than at setup`, want: `Good: level, or up to ${U.dist(4.5)} lower`, g: { min: -10, max: 8, lo: -4.5, hi: 1.5, v: rise } });
       if (lift > 6) base.rows.push({ label: "Forward bend, setup to impact", value: `${deg(m.spine.address)} \u2192 ${deg(m.spine.impact)}`, want: "Good: within about 6\xB0 of setup", g: { min: -20, max: 20, lo: -6, hi: 6, v: -lift } });
       add({
         ...base,
@@ -990,9 +991,9 @@ function diagnose(m, U, w) {
     const status = soften(worse(sHead, sBend));
     const rows = [{ label: "Head height at impact", value: U.tiny(v) ? "level with setup" : `${U.dist(v)} ${v > 0 ? "higher" : "lower"} than at setup`, want: `Good: level, or up to ${U.dist(4.5)} lower`, g: { min: -10, max: 8, lo: -4.5, hi: 1.5, v } }];
     if (!fo) rows.push({ label: "Forward bend, setup to impact", value: `${deg(m.spine.address)} \u2192 ${deg(m.spine.impact)}`, want: "Good: within about 6\xB0 of setup", g: { min: -20, max: 20, lo: -6, hi: 6, v: d } });
-    const base = { id: "level", topic: "Height through impact", show: fo || ORDER[sHead] >= ORDER[sBend] ? "headHeight" : "posture", at: "impact", when: "At impact", order: 7, status, v, rows, misses: rising ? ["thin"] : ["fat"] };
+    const base = { id: "level", topic: "Head height", show: fo || ORDER[sHead] >= ORDER[sBend] ? "headHeight" : "posture", at: "impact", when: "At impact", order: 7, status, v, rows, misses: rising ? ["thin"] : ["fat"] };
     if (status === "good" || status === "info") {
-      add({ ...base, name: "You keep your height", saw: `Your head is ${U.tiny(v) ? "level with where it started" : `${U.dist(v)} ${v > 0 ? "higher" : "lower"} than at setup`} at impact${fo ? "" : ` and you keep your forward bend (${deg(m.spine.address)} at setup, ${deg(m.spine.impact)} at impact)`}. A small drop on the way down is normal.` });
+      add({ ...base, name: "Your head stays level", saw: `Your head is ${U.tiny(v) ? "level with where it started" : `${U.dist(v)} ${v > 0 ? "higher" : "lower"} than at setup`} at impact${fo ? "" : ` and you keep your forward bend (${deg(m.spine.address)} at setup, ${deg(m.spine.impact)} at impact)`}. A small drop on the way down is normal.` });
     } else if (rising && stoodUp) {
     } else if (rising) {
       add({
@@ -1925,13 +1926,51 @@ function arrow(ctx, colour, width, x0, y0, x1, y1) {
     ctx.lineTo(x1 - a * (ux - 0.6 * uy), y1 - a * (uy + 0.6 * ux));
   });
 }
-function head(E, sideways) {
-  const { ctx, T, p, sw, R, lw, ink } = E;
+function headRings(E, colour, width, label) {
+  const { ctx, T, p, sw, R, f } = E;
   const [rx, ry] = T(sw.ref.headX, sw.ref.headY);
   const [cx, cy] = T(0.5 * (p.x[7] + p.x[8]), 0.5 * (p.y[7] + p.y[8]));
   stroke(ctx, INK.ref, 2, [5, 5], () => ctx.arc(rx, ry, R, 0, Math.PI * 2));
-  stroke(ctx, ink, lw + 1.5, null, () => ctx.arc(cx, cy, R, 0, Math.PI * 2));
-  const v = valueAt(sideways ? sw.series.headSide : sw.series.headUp, E.f);
+  stroke(ctx, colour, width, null, () => ctx.arc(cx, cy, R, 0, Math.PI * 2));
+  if (!label || f > sw.idx.impact + 0.06 * E.rate) return;
+  const U = sw.units, up = valueAt(sw.series.headUp, f), side = valueAt(sw.series.headSide, f);
+  const parts = [];
+  if (!U.tiny(up)) parts.push(`${up > 0 ? "\u2191" : "\u2193"} ${U.dist(up)}`);
+  if (!U.tiny(side)) parts.push(`${side * sw.dir > 0 ? "\u2192" : "\u2190"} ${U.dist(side)}`);
+  if (!parts.length) return;
+  const title = "HEAD VS SETUP";
+  const big = '500 12.5px "Chivo Mono", ui-monospace, Menlo, Consolas, monospace', small = '700 9.5px "Chivo Mono", ui-monospace, Menlo, Consolas, monospace';
+  ctx.save();
+  ctx.textBaseline = "alphabetic";
+  ctx.textAlign = "left";
+  ctx.font = small;
+  const wTitle = ctx.measureText(title).width + 0.6 * title.length;
+  ctx.font = big;
+  const size = (lines) => ({ lines, bw: Math.max(wTitle, ...lines.map((t) => ctx.measureText(t).width)) + 16, bh: 21 + 16 * lines.length });
+  const right = Math.max(cx, rx) + R + 8, left = Math.min(cx, rx) - R - 8;
+  const fits = (box2, onRight2) => onRight2 ? right + box2.bw <= E.w - 4 : left - box2.bw >= 4;
+  const wide = size([parts.join("  ")]), tall = size(parts), pref = sw.dir > 0;
+  const [box, onRight] = fits(wide, pref) ? [wide, pref] : fits(tall, pref) ? [tall, pref] : fits(wide, !pref) ? [wide, !pref] : [tall, !pref];
+  const bx = clamp2(onRight ? right : left - box.bw, 4, Math.max(4, E.w - 4 - box.bw));
+  const by = clamp2(cy - box.bh / 2, 4, Math.max(4, E.h - 4 - box.bh));
+  ctx.fillStyle = "rgba(6,10,8,0.72)";
+  ctx.beginPath();
+  if (ctx.roundRect) ctx.roundRect(bx, by, box.bw, box.bh, 7);
+  else ctx.rect(bx, by, box.bw, box.bh);
+  ctx.fill();
+  ctx.fillStyle = "rgba(244,246,240,0.7)";
+  ctx.font = small;
+  if ("letterSpacing" in ctx) ctx.letterSpacing = "0.6px";
+  ctx.fillText(title, bx + 8, by + 13);
+  if ("letterSpacing" in ctx) ctx.letterSpacing = "0px";
+  ctx.fillStyle = "#f4f6f0";
+  ctx.font = big;
+  box.lines.forEach((t, i) => ctx.fillText(t, bx + 8, by + 29 + 16 * i));
+  ctx.restore();
+}
+function head(E, sideways) {
+  headRings(E, E.ink, E.lw + 1.5);
+  const v = valueAt(sideways ? E.sw.series.headSide : E.sw.series.headUp, E.f);
   if (E.units.tiny(v)) return sideways ? "Head where it started" : "Head level with setup";
   if (sideways) return `Head ${E.units.dist(v)} ${v > 0 ? "toward the target" : "away from the target"}`;
   return `Head ${E.units.dist(v)} ${v > 0 ? "higher" : "lower"} than at setup`;
@@ -2110,9 +2149,12 @@ function drawStage(ctx, P, sw, f, o) {
     skeleton(ctx, p, T, R, lw);
     ctx.globalAlpha = 1;
   }
+  const E = { ctx, T, p, sw, f, R, lw, body, w, h, rate: P.rate, units: sw.units };
+  if (o.head && !(draw2 && (c.id === "headHeight" || c.id === "headSide"))) headRings(E, INK.bone, lw, true);
   if (!draw2) return "";
-  const pA = poseAt(P, 0.5 * (sw.idx.a0 + sw.idx.a1));
-  return draw2({ ctx, T, p, pA, sw, f, R, lw, body, ink: STATUS[c.status] || STATUS.info, units: sw.units });
+  E.pA = poseAt(P, 0.5 * (sw.idx.a0 + sw.idx.a1));
+  E.ink = STATUS[c.status] || STATUS.info;
+  return draw2(E);
 }
 function drawTracking(ctx, w, h, lm) {
   if (!lm) return;
@@ -2816,12 +2858,14 @@ function draw() {
   const ctx = $("overlay").getContext("2d");
   ctx.setTransform(S.dpr, 0, 0, S.dpr, 0, 0);
   const show = S.lines || S.kind !== "video";
+  const head2 = show && S.sw.m.graded;
   const text = drawStage(ctx, S.P, S.sw, S.f, {
     w: S.stageW,
     h: S.stageH,
     vp: S.vp,
     backdrop: S.kind !== "video",
     skeleton: show,
+    head: head2,
     focus: show && S.focus ? { id: S.focus.show, status: S.focus.status } : null
   });
   if (text !== S.caption) {

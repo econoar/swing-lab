@@ -599,8 +599,9 @@ function draw() {
   const ctx = $('overlay').getContext('2d');
   ctx.setTransform(S.dpr, 0, 0, S.dpr, 0, 0);
   const show = S.lines || S.kind !== 'video';
+  const head = show && S.sw.m.graded; // without a still setup there is nothing to compare the head with
   const text = drawStage(ctx, S.P, S.sw, S.f, {
-    w: S.stageW, h: S.stageH, vp: S.vp, backdrop: S.kind !== 'video', skeleton: show,
+    w: S.stageW, h: S.stageH, vp: S.vp, backdrop: S.kind !== 'video', skeleton: show, head,
     focus: show && S.focus ? { id: S.focus.show, status: S.focus.status } : null,
   });
   if (text !== S.caption) {

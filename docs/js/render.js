@@ -110,13 +110,49 @@ function arrow(ctx, colour, width, x0, y0, x1, y1) {
   });
 }
 
-function head(E, sideways) {
-  const { ctx, T, p, sw, R, lw, ink } = E;
+// The head against where it was at setup: a dashed ring that stays put and a solid one that follows the head.
+// With `label`, how far it has moved is written beside it, up to impact (after that the head is meant to go).
+function headRings(E, colour, width, label) {
+  const { ctx, T, p, sw, R, f } = E;
   const [rx, ry] = T(sw.ref.headX, sw.ref.headY);
   const [cx, cy] = T(0.5 * (p.x[7] + p.x[8]), 0.5 * (p.y[7] + p.y[8]));
   stroke(ctx, INK.ref, 2, [5, 5], () => ctx.arc(rx, ry, R, 0, Math.PI * 2));
-  stroke(ctx, ink, lw + 1.5, null, () => ctx.arc(cx, cy, R, 0, Math.PI * 2));
-  const v = valueAt(sideways ? sw.series.headSide : sw.series.headUp, E.f);
+  stroke(ctx, colour, width, null, () => ctx.arc(cx, cy, R, 0, Math.PI * 2));
+  if (!label || f > sw.idx.impact + 0.06 * E.rate) return;
+  const U = sw.units, up = valueAt(sw.series.headUp, f), side = valueAt(sw.series.headSide, f);
+  const parts = [];
+  if (!U.tiny(up)) parts.push(`${up > 0 ? '\u2191' : '\u2193'} ${U.dist(up)}`);
+  if (!U.tiny(side)) parts.push(`${side * sw.dir > 0 ? '\u2192' : '\u2190'} ${U.dist(side)}`);
+  if (!parts.length) return;
+  const title = 'HEAD VS SETUP';
+  const big = '500 12.5px "Chivo Mono", ui-monospace, Menlo, Consolas, monospace', small = '700 9.5px "Chivo Mono", ui-monospace, Menlo, Consolas, monospace';
+  ctx.save();
+  ctx.textBaseline = 'alphabetic'; ctx.textAlign = 'left';
+  ctx.font = small; const wTitle = ctx.measureText(title).width + 0.6 * title.length;
+  ctx.font = big;
+  const size = (lines) => ({ lines, bw: Math.max(wTitle, ...lines.map((t) => ctx.measureText(t).width)) + 16, bh: 21 + 16 * lines.length });
+  // Beside the head, clear of both rings, on the side the backswing does not use. If the wide form
+  // does not fit there the two numbers stack; only if that fails too does it go to the other side.
+  const right = Math.max(cx, rx) + R + 8, left = Math.min(cx, rx) - R - 8;
+  const fits = (box, onRight) => (onRight ? right + box.bw <= E.w - 4 : left - box.bw >= 4);
+  const wide = size([parts.join('  ')]), tall = size(parts), pref = sw.dir > 0;
+  const [box, onRight] = fits(wide, pref) ? [wide, pref] : fits(tall, pref) ? [tall, pref] : fits(wide, !pref) ? [wide, !pref] : [tall, !pref];
+  const bx = clamp(onRight ? right : left - box.bw, 4, Math.max(4, E.w - 4 - box.bw));
+  const by = clamp(cy - box.bh / 2, 4, Math.max(4, E.h - 4 - box.bh));
+  ctx.fillStyle = 'rgba(6,10,8,0.72)';
+  ctx.beginPath(); if (ctx.roundRect) ctx.roundRect(bx, by, box.bw, box.bh, 7); else ctx.rect(bx, by, box.bw, box.bh); ctx.fill();
+  ctx.fillStyle = 'rgba(244,246,240,0.7)'; ctx.font = small;
+  if ('letterSpacing' in ctx) ctx.letterSpacing = '0.6px';
+  ctx.fillText(title, bx + 8, by + 13);
+  if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
+  ctx.fillStyle = '#f4f6f0'; ctx.font = big;
+  box.lines.forEach((t, i) => ctx.fillText(t, bx + 8, by + 29 + 16 * i));
+  ctx.restore();
+}
+
+function head(E, sideways) {
+  headRings(E, E.ink, E.lw + 1.5);
+  const v = valueAt(sideways ? E.sw.series.headSide : E.sw.series.headUp, E.f);
   if (E.units.tiny(v)) return sideways ? 'Head where it started' : 'Head level with setup';
   if (sideways) return `Head ${E.units.dist(v)} ${v > 0 ? 'toward the target' : 'away from the target'}`;
   return `Head ${E.units.dist(v)} ${v > 0 ? 'higher' : 'lower'} than at setup`;
@@ -230,7 +266,7 @@ const EVIDENCE = {
 };
 
 // Draws the stage for fractional frame f and returns the caption for the selected finding.
-// o: { w, h, vp, backdrop, skeleton, focus }   focus: { id: which evidence to draw, status } or null
+// o: { w, h, vp, backdrop, skeleton, head, focus }   head: mark the head against setup; focus: { id: which evidence to draw, status } or null
 export function drawStage(ctx, P, sw, f, o) {
   const { w, h, vp } = o;
   const k = w / vp.w;
@@ -257,9 +293,13 @@ export function drawStage(ctx, P, sw, f, o) {
     skeleton(ctx, p, T, R, lw);
     ctx.globalAlpha = 1;
   }
+  const E = { ctx, T, p, sw, f, R, lw, body, w, h, rate: P.rate, units: sw.units };
+  // the head is always marked against its setup position, unless the selected finding draws it itself
+  if (o.head && !(draw && (c.id === 'headHeight' || c.id === 'headSide'))) headRings(E, INK.bone, lw, true);
   if (!draw) return '';
-  const pA = poseAt(P, 0.5 * (sw.idx.a0 + sw.idx.a1));
-  return draw({ ctx, T, p, pA, sw, f, R, lw, body, ink: STATUS[c.status] || STATUS.info, units: sw.units });
+  E.pA = poseAt(P, 0.5 * (sw.idx.a0 + sw.idx.a1));
+  E.ink = STATUS[c.status] || STATUS.info;
+  return draw(E);
 }
 
 // Quick skeleton for the progress preview while tracking.
