@@ -1,22 +1,24 @@
-// Drawing: the overlay on the video, the small charts, the gauges.
+// Drawing on the video: the skeleton, and the evidence for whichever finding is selected.
 
-const BONES_MID = [[11, 12], [23, 24], [11, 23], [12, 24]];
-const BONES_SIDE = {
-  L: [[11, 13], [13, 15], [23, 25], [25, 27], [27, 29], [29, 31], [27, 31]],
-  R: [[12, 14], [14, 16], [24, 26], [26, 28], [28, 30], [30, 32], [28, 32]],
-};
+const BONES = [
+  [11, 12], [23, 24], [11, 23], [12, 24],
+  [11, 13], [13, 15], [23, 25], [25, 27], [27, 29], [29, 31], [27, 31],
+  [12, 14], [14, 16], [24, 26], [26, 28], [28, 30], [30, 32], [28, 32],
+];
 const SIDE = {
-  L: { sh: 11, el: 13, wr: 15, hip: 23, knee: 25, ank: 27 },
-  R: { sh: 12, el: 14, wr: 16, hip: 24, knee: 26, ank: 28 },
+  L: { sh: 11, hip: 23, knee: 25, ank: 27 },
+  R: { sh: 12, hip: 24, knee: 26, ank: 28 },
 };
 
 // Colours on the stage are fixed: they sit on top of video, not on the page.
 const INK = {
-  bone: '#f4f6f0', lead: '#ffd24a', shade: 'rgba(6,10,8,0.55)', ref: 'rgba(244,246,240,0.7)',
-  back: '#77bdff', down: '#ff8552', tagBg: 'rgba(8,12,10,0.82)', tagInk: '#f4f6f0', ghost: 'rgba(244,246,240,0.13)',
+  bone: 'rgba(244,246,240,0.92)', shade: 'rgba(6,10,8,0.5)', ref: 'rgba(244,246,240,0.85)',
+  back: '#77bdff', down: '#ff8552',
 };
+const STATUS = { good: '#63e09b', watch: '#ffd24a', work: '#ff7a59', info: '#f4f6f0' };
 
 const lerp = (a, b, w) => a + (b - a) * w;
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
 // Landmark positions at a fractional frame index.
 export function poseAt(P, f) {
@@ -35,8 +37,9 @@ export function valueAt(arr, f) {
   return lerp(arr[i], arr[j], Math.max(0, Math.min(1, f - i)));
 }
 
-// A viewport that frames the golfer for the whole swing (used when there is no video behind).
-export function frameGolfer(P, sw, aspect) {
+// The box around the golfer for the whole swing, with room for the club and the ball.
+// With `frame` ({ W, H }) it is trimmed to the video.
+export function golferBox(P, sw, frame) {
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (let i = sw.idx.a0; i <= sw.idx.finish; i++) {
     for (let k = 0; k < 33; k++) {
@@ -44,80 +47,201 @@ export function frameGolfer(P, sw, aspect) {
       y0 = Math.min(y0, P.fy[k][i]); y1 = Math.max(y1, P.fy[k][i]);
     }
   }
-  const pad = 0.1 * sw.bodyPx;
-  x0 -= pad * 1.6; x1 += pad * 1.6; y0 -= pad * 1.4; y1 += pad * 0.9;
-  let w = x1 - x0, h = y1 - y0;
-  if (w / h < aspect) { const nw = h * aspect; x0 -= (nw - w) / 2; w = nw; }
-  else { const nh = w / aspect; y0 -= (nh - h) * 0.6; h = nh; }
-  return { x: x0, y: y0, w, h };
+  const b = sw.bodyPx;
+  x0 -= 0.42 * b; x1 += 0.42 * b; y0 -= 0.3 * b; y1 += 0.1 * b;
+  if (frame) { x0 = Math.max(0, x0); y0 = Math.max(0, y0); x1 = Math.min(frame.W, x1); y1 = Math.min(frame.H, y1); }
+  return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
 }
 
-function skeleton(ctx, p, T, s, lead, alpha, lw) {
-  const line = (a, b) => { ctx.moveTo(...T(p.x[a], p.y[a])); ctx.lineTo(...T(p.x[b], p.y[b])); };
-  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-  if (alpha === 1) {
-    ctx.strokeStyle = INK.shade; ctx.lineWidth = lw + 3;
-    ctx.beginPath();
-    for (const [a, b] of BONES_MID) line(a, b);
-    for (const [a, b] of BONES_SIDE.L) line(a, b);
-    for (const [a, b] of BONES_SIDE.R) line(a, b);
-    ctx.stroke();
+// Grow a box to the shape `aspect` (width / height). With `frame` the result stays inside the video.
+export function fitView(box, aspect, frame) {
+  let { x, y, w, h } = box;
+  if (w / h < aspect) { const nw = h * aspect; x -= (nw - w) / 2; w = nw; }
+  else { const nh = w / aspect; y -= (nh - h) * 0.65; h = nh; }
+  if (frame) {
+    const s = Math.min(1, frame.W / w, frame.H / h);
+    const cx = x + w / 2, cy = y + h / 2;
+    w *= s; h *= s;
+    x = clamp(cx - w / 2, 0, frame.W - w); y = clamp(cy - h / 2, 0, frame.H - h);
   }
-  const trail = lead === 'L' ? 'R' : 'L';
-  ctx.lineWidth = lw;
-  ctx.strokeStyle = alpha === 1 ? INK.bone : INK.ghost;
-  ctx.beginPath();
-  for (const [a, b] of BONES_SIDE[trail]) line(a, b);
-  for (const [a, b] of BONES_MID) line(a, b);
-  ctx.stroke();
-  ctx.strokeStyle = alpha === 1 ? INK.lead : INK.ghost;
-  ctx.beginPath();
-  for (const [a, b] of BONES_SIDE[lead]) line(a, b);
-  ctx.stroke();
-  // head
-  const hx = 0.5 * (p.x[7] + p.x[8]), hy = 0.5 * (p.y[7] + p.y[8]);
-  const [cx, cy] = T(hx, hy);
-  ctx.beginPath(); ctx.arc(cx, cy, s.head, 0, Math.PI * 2);
-  ctx.strokeStyle = alpha === 1 ? INK.bone : INK.ghost; ctx.stroke();
-  // neck
+  return { x, y, w, h };
+}
+
+function skeleton(ctx, p, T, R, lw) {
+  const trace = () => {
+    ctx.beginPath();
+    for (const [a, b] of BONES) { ctx.moveTo(...T(p.x[a], p.y[a])); ctx.lineTo(...T(p.x[b], p.y[b])); }
+  };
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  ctx.strokeStyle = INK.shade; ctx.lineWidth = lw + 3; trace(); ctx.stroke();
+  ctx.strokeStyle = INK.bone; ctx.lineWidth = lw; trace(); ctx.stroke();
+  const [cx, cy] = T(0.5 * (p.x[7] + p.x[8]), 0.5 * (p.y[7] + p.y[8]));
   const [nx, ny] = T(0.5 * (p.x[11] + p.x[12]), 0.5 * (p.y[11] + p.y[12]));
   const d = Math.hypot(cx - nx, cy - ny) || 1;
-  ctx.beginPath(); ctx.moveTo(nx, ny); ctx.lineTo(cx - (cx - nx) / d * s.head, cy - (cy - ny) / d * s.head); ctx.stroke();
-  if (alpha === 1) {
-    ctx.fillStyle = INK.bone;
-    for (const k of [11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28]) {
-      const [jx, jy] = T(p.x[k], p.y[k]);
-      ctx.beginPath(); ctx.arc(jx, jy, lw * 0.9, 0, Math.PI * 2); ctx.fill();
-    }
+  ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2);
+  ctx.moveTo(nx, ny); ctx.lineTo(cx - (cx - nx) / d * R, cy - (cy - ny) / d * R);
+  ctx.stroke();
+  ctx.fillStyle = INK.bone;
+  for (const k of [11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28]) {
+    const [jx, jy] = T(p.x[k], p.y[k]);
+    ctx.beginPath(); ctx.arc(jx, jy, lw * 0.85, 0, Math.PI * 2); ctx.fill();
   }
 }
 
-function tag(ctx, text, x, y, size, align = 'left') {
-  ctx.font = `500 ${size}px "Chivo Mono", ui-monospace, Menlo, monospace`;
-  const w = ctx.measureText(text).width + size * 0.9, h = size * 1.7;
-  const bx = align === 'right' ? x - w : align === 'center' ? x - w / 2 : x;
-  ctx.fillStyle = INK.tagBg;
-  ctx.beginPath();
-  if (ctx.roundRect) ctx.roundRect(bx, y - h / 2, w, h, h / 2); else ctx.rect(bx, y - h / 2, w, h);
-  ctx.fill();
-  ctx.fillStyle = INK.tagInk; ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
-  ctx.fillText(text, bx + size * 0.45, y + size * 0.05);
+// ---------- evidence: one drawing per check, each returns the caption to show ----------
+
+function stroke(ctx, colour, width, dash, draw) {
+  ctx.save();
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  ctx.setLineDash(dash || []);
+  if (!dash) { ctx.strokeStyle = INK.shade; ctx.lineWidth = width + 3; ctx.beginPath(); draw(); ctx.stroke(); }
+  ctx.strokeStyle = colour; ctx.lineWidth = width; ctx.beginPath(); draw(); ctx.stroke();
+  ctx.restore();
 }
 
-// Draws everything that sits on the stage for fractional frame f.
-// o: { w, h, vp, backdrop, skeleton, path, refs, tags, ghosts }
+function arrow(ctx, colour, width, x0, y0, x1, y1) {
+  const d = Math.hypot(x1 - x0, y1 - y0);
+  if (d < 4) return;
+  const ux = (x1 - x0) / d, uy = (y1 - y0) / d, a = Math.min(9, d * 0.6) + width;
+  stroke(ctx, colour, width, null, () => {
+    ctx.moveTo(x0, y0); ctx.lineTo(x1, y1);
+    ctx.moveTo(x1 - a * (ux + 0.6 * uy), y1 - a * (uy - 0.6 * ux)); ctx.lineTo(x1, y1);
+    ctx.lineTo(x1 - a * (ux - 0.6 * uy), y1 - a * (uy + 0.6 * ux));
+  });
+}
+
+function head(E, sideways) {
+  const { ctx, T, p, sw, R, lw, ink } = E;
+  const [rx, ry] = T(sw.ref.headX, sw.ref.headY);
+  const [cx, cy] = T(0.5 * (p.x[7] + p.x[8]), 0.5 * (p.y[7] + p.y[8]));
+  stroke(ctx, INK.ref, 2, [5, 5], () => ctx.arc(rx, ry, R, 0, Math.PI * 2));
+  stroke(ctx, ink, lw + 1.5, null, () => ctx.arc(cx, cy, R, 0, Math.PI * 2));
+  const v = valueAt(sideways ? sw.series.headSide : sw.series.headUp, E.f);
+  if (E.units.tiny(v)) return sideways ? 'Head where it started' : 'Head level with setup';
+  if (sideways) return `Head ${E.units.dist(v)} ${v > 0 ? 'toward the target' : 'away from the target'}`;
+  return `Head ${E.units.dist(v)} ${v > 0 ? 'higher' : 'lower'} than at setup`;
+}
+
+function hips(E) {
+  const { ctx, T, p, sw, lw, ink, body } = E;
+  const hx = 0.5 * (p.x[23] + p.x[24]), hy = 0.5 * (p.y[23] + p.y[24]);
+  const [x0, y0] = T(sw.ref.hipX, sw.ref.hipY);
+  const [cx, cy] = T(hx, hy);
+  stroke(ctx, INK.ref, 2, [5, 5], () => { ctx.moveTo(x0, y0 - 0.24 * body); ctx.lineTo(x0, y0 + 0.24 * body); });
+  arrow(ctx, ink, lw + 1, x0, cy, cx, cy);
+  ctx.fillStyle = ink; ctx.beginPath(); ctx.arc(cx, cy, lw * 1.9, 0, Math.PI * 2); ctx.fill();
+  const v = valueAt(sw.series.pelvis, E.f);
+  if (E.units.tiny(v)) return 'Hips where they started';
+  if (sw.view === 'dtl') return `Hips ${E.units.dist(v)} ${v > 0 ? 'closer to the ball' : 'further from the ball'}`;
+  return `Hips ${E.units.dist(v)} ${v > 0 ? 'toward the target' : 'away from the target'}`;
+}
+
+function spine(E) {
+  const { ctx, T, p, pA, sw, lw, ink } = E;
+  const mid = (q, a, b) => [0.5 * (q.x[a] + q.x[b]), 0.5 * (q.y[a] + q.y[b])];
+  const hipN = mid(p, 23, 24), shN = mid(p, 11, 12), hipA = mid(pA, 23, 24), shA = mid(pA, 11, 12);
+  const [hx, hy] = T(...hipN), [sx, sy] = T(...shN);
+  const len = Math.hypot(sx - hx, sy - hy) || 1;
+  const now = valueAt(sw.series.spine, E.f);
+  if (sw.view === 'dtl') {
+    // the setup tilt, pivoted on where the hips are now
+    const [ax, ay] = T(hipN[0] + shA[0] - hipA[0], hipN[1] + shA[1] - hipA[1]);
+    stroke(ctx, INK.ref, 2, [5, 5], () => { ctx.moveTo(hx, hy); ctx.lineTo(hx + (ax - hx) * 1.15, hy + (ay - hy) * 1.15); });
+    stroke(ctx, ink, lw + 1.5, null, () => { ctx.moveTo(hx, hy); ctx.lineTo(hx + (sx - hx) * 1.15, hy + (sy - hy) * 1.15); });
+    const set = sw.key.address.spine;
+    if (E.f <= sw.idx.takeaway) return `Bent forward ${Math.round(set)}° at setup`;
+    return Math.abs(now - set) < 1.5 ? `Bent forward ${Math.round(now)}°, same as setup` : `Bent forward ${Math.round(now)}° (${Math.round(set)}° at setup)`;
+  }
+  stroke(ctx, INK.ref, 2, [5, 5], () => { ctx.moveTo(hx, hy); ctx.lineTo(hx, hy - len * 1.15); });
+  stroke(ctx, ink, lw + 1.5, null, () => { ctx.moveTo(hx, hy); ctx.lineTo(hx + (sx - hx) * 1.15, hy + (sy - hy) * 1.15); });
+  if (Math.abs(now) < 1.5) return 'Upper body upright';
+  return `Upper body tilted ${Math.round(Math.abs(now))}° ${now > 0 ? 'away from the target' : 'toward the target'}`;
+}
+
+function leg(E, side) {
+  const { ctx, T, p, lw, ink } = E, s = SIDE[side];
+  const a = T(p.x[s.hip], p.y[s.hip]), b = T(p.x[s.knee], p.y[s.knee]), c = T(p.x[s.ank], p.y[s.ank]);
+  stroke(ctx, ink, lw + 2, null, () => { ctx.moveTo(...a); ctx.lineTo(...b); ctx.lineTo(...c); });
+  ctx.fillStyle = ink; ctx.beginPath(); ctx.arc(b[0], b[1], lw * 1.9, 0, Math.PI * 2); ctx.fill();
+}
+
+function knees(E, trailOnly) {
+  const { sw } = E, trail = sw.lead === 'L' ? 'R' : 'L';
+  const tv = Math.round(valueAt(sw.series.kneeTrail, E.f)), lv = Math.round(valueAt(sw.series.kneeLead, E.f));
+  leg(E, trail);
+  if (trailOnly) return `${sw.say.Trail} knee ${tv}° (${Math.round(sw.key.address.kneeTrail)}° at setup)`;
+  if (sw.leadLegSeen === false) return `${sw.say.Trail} knee ${tv}° (180° is a straight leg)`;
+  leg(E, sw.lead);
+  return `${sw.say.Trail} knee ${tv}°, ${sw.say.lead} knee ${lv}° (180° is straight)`;
+}
+
+function stance(E) {
+  const { ctx, T, pA, lw, ink } = E;
+  const a = T(pA.x[27], pA.y[27]), b = T(pA.x[28], pA.y[28]), c = T(pA.x[11], pA.y[11]), d = T(pA.x[12], pA.y[12]);
+  const y = Math.max(a[1], b[1]) + lw * 4;
+  stroke(ctx, INK.ref, 2, [5, 5], () => { ctx.moveTo(c[0], c[1]); ctx.lineTo(c[0], y); ctx.moveTo(d[0], d[1]); ctx.lineTo(d[0], y); });
+  stroke(ctx, ink, lw + 2, null, () => { ctx.moveTo(a[0], y); ctx.lineTo(b[0], y); });
+  const v = Math.abs(a[0] - b[0]) / (Math.abs(c[0] - d[0]) || 1);
+  return `Feet ${v.toFixed(1)}× as wide as your shoulders`;
+}
+
+function finish(E) {
+  const { ctx, T, p, sw, lw, ink, body } = E;
+  const lead = SIDE[sw.lead], trail = SIDE[sw.lead === 'L' ? 'R' : 'L'];
+  const [fx, fy] = T(p.x[lead.ank], p.y[lead.ank]);
+  const [hx, hy] = T(0.5 * (p.x[23] + p.x[24]), 0.5 * (p.y[23] + p.y[24]));
+  stroke(ctx, INK.ref, 2, [5, 5], () => { ctx.moveTo(fx, fy); ctx.lineTo(fx, hy - 0.2 * body); });
+  arrow(ctx, ink, lw + 1, hx, hy, fx, hy);
+  ctx.fillStyle = ink; ctx.beginPath(); ctx.arc(hx, hy, lw * 1.9, 0, Math.PI * 2); ctx.fill();
+  const [ax, ay] = T(p.x[trail.ank], p.y[trail.ank]);
+  ctx.beginPath(); ctx.arc(ax, ay, lw * 1.9, 0, Math.PI * 2); ctx.fill();
+  const v = ((0.5 * (p.x[23] + p.x[24]) - p.x[lead.ank]) * sw.dir / sw.bodyPx) * 100;
+  return v > -1.5 ? `Hips over your ${sw.say.lead} foot` : `Hips ${E.units.dist(v)} short of your ${sw.say.lead} foot`;
+}
+
+function handPath(E) {
+  const { ctx, T, sw, lw } = E;
+  const a = sw.idx.takeaway, top = sw.idx.top, end = clamp(E.f, a, sw.idx.impact);
+  const run = (from, to, colour) => {
+    if (to <= from) return;
+    stroke(ctx, colour, lw + 1.5, null, () => {
+      for (let i = Math.ceil(from); i <= Math.floor(to); i++) {
+        const [x, y] = T(sw.hands.x[i], sw.hands.y[i]);
+        if (i === Math.ceil(from)) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.lineTo(...T(valueAt(sw.hands.x, to), valueAt(sw.hands.y, to)));
+    });
+  };
+  run(a, Math.min(end, top), INK.back);
+  run(top, end, INK.down);
+  const t = sw.tempo;
+  return `Back ${t.back.toFixed(2)} s · down ${t.down.toFixed(2)} s`;
+}
+
+const EVIDENCE = {
+  tempo: handPath,
+  headHeight: (E) => head(E, false),
+  headSide: (E) => head(E, true),
+  hipDepth: hips, sway: hips, shift: hips,
+  posture: spine, lean: spine,
+  kneesSetup: (E) => knees(E, false),
+  trailKnee: (E) => knees(E, true),
+  stance, finish,
+};
+
+// Draws the stage for fractional frame f and returns the caption for the selected finding.
+// o: { w, h, vp, backdrop, skeleton, focus }   focus: { id: which evidence to draw, status } or null
 export function drawStage(ctx, P, sw, f, o) {
   const { w, h, vp } = o;
   const k = w / vp.w;
   const T = (x, y) => [(x - vp.x) * k, (y - vp.y) * k];
-  const s = { head: Math.max(5, 0.052 * sw.bodyPx * k) };
-  const lw = Math.max(2, Math.min(5, 0.0085 * sw.bodyPx * k));
-  const fs = Math.max(10, Math.min(15, w / 46));
+  const body = sw.bodyPx * k;
+  const R = Math.max(6, 0.052 * body);
+  const lw = clamp(0.008 * body, 2, 4.5);
   ctx.clearRect(0, 0, w, h);
 
   if (o.backdrop) {
     ctx.fillStyle = '#0c110f'; ctx.fillRect(0, 0, w, h);
-    // the ground under the feet
     let gy = 0;
     for (const j of [27, 28, 29, 30, 31, 32]) gy = Math.max(gy, P.y[j][sw.idx.a1]);
     const [, groundY] = T(0, gy + 0.012 * sw.bodyPx);
@@ -126,141 +250,24 @@ export function drawStage(ctx, P, sw, f, o) {
     ctx.fillStyle = 'rgba(244,246,240,0.035)'; ctx.fillRect(0, groundY, w, h - groundY);
   }
 
-  if (o.ghosts) {
-    const a = sw.idx.takeaway, b = sw.idx.finish, steps = 9;
-    for (let q = 0; q <= steps; q++) {
-      const fi = a + (b - a) * (q / steps);
-      skeleton(ctx, poseAt(P, fi), T, s, sw.lead, 0.13, Math.max(1.5, lw * 0.7));
-    }
-  }
-
   const p = poseAt(P, f);
-  const hipX = 0.5 * (p.x[23] + p.x[24]), hipY = 0.5 * (p.y[23] + p.y[24]);
-  const shX = 0.5 * (p.x[11] + p.x[12]), shY = 0.5 * (p.y[11] + p.y[12]);
-
-  if (o.refs) {
-    ctx.setLineDash([5, 5]); ctx.lineWidth = 1.5; ctx.strokeStyle = INK.ref;
-    // where the head started
-    const [rx, ry] = T(sw.ref.headX, sw.ref.headY);
-    ctx.beginPath(); ctx.arc(rx, ry, s.head, 0, Math.PI * 2); ctx.stroke();
-    // where the hips started
-    const [px0, py0] = T(sw.ref.hipX, sw.ref.hipY);
-    ctx.beginPath(); ctx.moveTo(px0, py0 - 0.2 * sw.bodyPx * k); ctx.lineTo(px0, py0 + 0.2 * sw.bodyPx * k); ctx.stroke();
-    ctx.setLineDash([]);
-    const [cx, cy] = T(hipX, hipY);
-    ctx.fillStyle = INK.lead;
-    ctx.beginPath(); ctx.arc(cx, cy, lw * 1.3, 0, Math.PI * 2); ctx.fill();
+  const c = o.focus, draw = c && EVIDENCE[c.id];
+  if (o.skeleton !== false) {
+    ctx.globalAlpha = draw && !o.backdrop ? 0.55 : 1; // over video, step back so the evidence stands out
+    skeleton(ctx, p, T, R, lw);
+    ctx.globalAlpha = 1;
   }
-
-  if (o.path) {
-    const a = sw.idx.takeaway, top = sw.idx.top;
-    const end = Math.min(f, sw.idx.finish);
-    const stroke = (from, to, colour) => {
-      if (to <= from) return;
-      ctx.beginPath();
-      for (let i = Math.ceil(from); i <= Math.floor(to); i++) {
-        const [x, y] = T(sw.hands.x[i], sw.hands.y[i]);
-        if (i === Math.ceil(from)) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-      }
-      const [x, y] = T(valueAt(sw.hands.x, to), valueAt(sw.hands.y, to));
-      ctx.lineTo(x, y);
-      ctx.strokeStyle = colour; ctx.lineWidth = Math.max(2, lw * 0.8); ctx.lineJoin = 'round'; ctx.stroke();
-    };
-    stroke(a, Math.min(end, top), INK.back);
-    stroke(top, end, INK.down);
-  }
-
-  if (o.skeleton) skeleton(ctx, p, T, s, sw.lead, 1, lw);
-
-  if (o.tags) {
-    const lead = SIDE[sw.lead], trail = SIDE[sw.lead === 'L' ? 'R' : 'L'];
-    // spine line and its angle
-    const [ax, ay] = T(hipX, hipY), [bx, by] = T(shX, shY);
-    ctx.strokeStyle = INK.lead; ctx.lineWidth = Math.max(2, lw * 0.7); ctx.setLineDash([2, 6]);
-    ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke(); ctx.setLineDash([]);
-    const spine = valueAt(sw.series.spine, f);
-    const facing = sw.view === 'dtl' ? sw.dir : 1;
-    tag(ctx, `spine ${Math.round(spine)}°`, bx - facing * fs * 1.2, by - fs * 0.4, fs, facing > 0 ? 'right' : 'left');
-    if (sw.view === 'dtl') {
-      const kt = T(p.x[trail.knee], p.y[trail.knee]), kl = T(p.x[lead.knee], p.y[lead.knee]);
-      // each label goes on the outer side of its own knee so they never cross
-      const tLeft = kt[0] <= kl[0];
-      tag(ctx, `trail ${Math.round(valueAt(sw.series.kneeTrail, f))}°`, kt[0] + (tLeft ? -1 : 1) * fs * 1.1, kt[1], fs, tLeft ? 'right' : 'left');
-      if (sw.leadLegSeen !== false) tag(ctx, `lead ${Math.round(valueAt(sw.series.kneeLead, f))}°`, kl[0] + (tLeft ? 1 : -1) * fs * 1.1, kl[1] + fs * 1.9, fs, tLeft ? 'left' : 'right');
-    } else {
-      const [hx2, hy2] = T(hipX, hipY);
-      const v = valueAt(sw.series.pelvis, f);
-      tag(ctx, `hips ${v > 0.05 ? '+' : v < -0.05 ? '−' : ''}${Math.abs(v).toFixed(1)}%`, hx2, hy2 + fs * 2.2, fs, 'center');
-    }
-  }
+  if (!draw) return '';
+  const pA = poseAt(P, 0.5 * (sw.idx.a0 + sw.idx.a1));
+  return draw({ ctx, T, p, pA, sw, f, R, lw, body, ink: STATUS[c.status] || STATUS.info, units: sw.units });
 }
 
 // Quick skeleton for the progress preview while tracking.
 export function drawTracking(ctx, w, h, lm) {
   if (!lm) return;
   const T = (k) => [lm[k * 4] * w, lm[k * 4 + 1] * h];
-  ctx.lineCap = 'round'; ctx.lineWidth = Math.max(2, w / 220); ctx.strokeStyle = INK.lead;
+  ctx.lineCap = 'round'; ctx.lineWidth = Math.max(2, w / 220); ctx.strokeStyle = '#ffd24a';
   ctx.beginPath();
-  for (const [a, b] of [...BONES_MID, ...BONES_SIDE.L, ...BONES_SIDE.R]) { ctx.moveTo(...T(a)); ctx.lineTo(...T(b)); }
+  for (const [a, b] of BONES) { ctx.moveTo(...T(a)); ctx.lineTo(...T(b)); }
   ctx.stroke();
-}
-
-// ---------- charts ----------
-
-const esc = (v) => String(v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-
-// A small line chart of one series across the swing. Returns { el, set(f) }.
-export function lineChart({ t, y, i0, i1, marks, band, unit }) {
-  const W = 320, H = 118, L = 34, R = 8, Tp = 10, B = 20;
-  let lo = 0, hi = 0;
-  for (let i = i0; i <= i1; i++) { lo = Math.min(lo, y[i]); hi = Math.max(hi, y[i]); }
-  if (band) { lo = Math.min(lo, Math.max(band[0], -1e3) > -50 ? band[0] : lo); hi = Math.max(hi, band[1] < 50 ? band[1] : hi); }
-  const span = Math.max(hi - lo, 2);
-  lo -= span * 0.12; hi += span * 0.12;
-  const X = (i) => L + ((t[i] - t[i0]) / (t[i1] - t[i0] || 1)) * (W - L - R);
-  const Y = (v) => Tp + (1 - (v - lo) / (hi - lo)) * (H - Tp - B);
-  let d = '';
-  for (let i = i0; i <= i1; i++) d += `${i === i0 ? 'M' : 'L'}${X(i).toFixed(1)} ${Y(y[i]).toFixed(1)}`;
-  const step = span > 12 ? 5 : span > 5 ? 2 : 1;
-  let grid = '';
-  for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) {
-    grid += `<line class="grid${v === 0 ? ' zero' : ''}" x1="${L}" x2="${W - R}" y1="${Y(v).toFixed(1)}" y2="${Y(v).toFixed(1)}"/>`;
-    grid += `<text class="tick" x="${L - 5}" y="${(Y(v) + 3).toFixed(1)}" text-anchor="end">${v > 0 ? '+' : ''}${v}</text>`;
-  }
-  let bandRect = '';
-  if (band) {
-    const top = Y(Math.min(hi, band[1])), bot = Y(Math.max(lo, band[0]));
-    bandRect = `<rect class="band" x="${L}" y="${top.toFixed(1)}" width="${W - L - R}" height="${Math.max(0, bot - top).toFixed(1)}"/>`;
-  }
-  let ticks = '';
-  for (const m of marks) {
-    ticks += `<line class="mark" x1="${X(m.i).toFixed(1)}" x2="${X(m.i).toFixed(1)}" y1="${Tp}" y2="${H - B}"/>`;
-    ticks += `<text class="marklabel" x="${X(m.i).toFixed(1)}" y="${H - 6}" text-anchor="middle">${esc(m.label)}</text>`;
-  }
-  const el = document.createElement('div');
-  el.className = 'chart';
-  el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="chart">${bandRect}${grid}${ticks}<path class="area" d="${d}L${X(i1).toFixed(1)} ${Y(0).toFixed(1)}L${X(i0).toFixed(1)} ${Y(0).toFixed(1)}Z"/><path class="line" d="${d}"/><line class="playhead" x1="0" x2="0" y1="${Tp}" y2="${H - B}"/><circle class="dot" r="4" cx="0" cy="0"/></svg>`;
-  const ph = el.querySelector('.playhead'), dot = el.querySelector('.dot');
-  return {
-    el,
-    set(f) {
-      const c = Math.max(i0, Math.min(i1, f));
-      const i = Math.floor(c), j = Math.min(i1, i + 1), w = c - i;
-      const x = lerp(X(i), X(j), w), v = lerp(y[i], y[j], w);
-      ph.setAttribute('x1', x.toFixed(1)); ph.setAttribute('x2', x.toFixed(1));
-      dot.setAttribute('cx', x.toFixed(1)); dot.setAttribute('cy', Y(v).toFixed(1));
-      return v;
-    },
-    unit,
-  };
-}
-
-// The target-range bar under each check.
-export function gauge(g) {
-  const pos = (v) => Math.max(0, Math.min(100, ((v - g.min) / (g.max - g.min)) * 100));
-  const a = pos(g.lo), b = pos(g.hi);
-  const el = document.createElement('div');
-  el.className = 'gauge';
-  el.innerHTML = `<span class="zone" style="left:${a.toFixed(1)}%;width:${(b - a).toFixed(1)}%"></span><span class="pin" style="left:${pos(g.v).toFixed(1)}%"></span>`;
-  return el;
 }

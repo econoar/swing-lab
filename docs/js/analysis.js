@@ -1,5 +1,6 @@
-// Swing analysis: pure functions from tracked landmarks to phases, numbers and checks.
+// Swing analysis: pure functions from tracked landmarks to swing positions and measurements.
 // No DOM here, so the same file runs in the page and in Node tests.
+import { diagnose } from './coach.js';
 
 const R2D = 180 / Math.PI;
 
@@ -51,7 +52,6 @@ function median(list) {
 }
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
-const round1 = (v) => Math.round(v * 10) / 10;
 
 function angleAt(ax, ay, bx, by, cx, cy) {
   const ux = ax - bx, uy = ay - by, vx = cx - bx, vy = cy - by;
@@ -267,12 +267,6 @@ const TEXT = {
   hands: { R: 'Right-handed', L: 'Left-handed' },
 };
 
-function grade(v, good, watch) {
-  if (v >= good[0] && v <= good[1]) return 'good';
-  if (v >= watch[0] && v <= watch[1]) return 'watch';
-  return 'work';
-}
-
 function measure(P, S, ph, lowBound, highBound, opts) {
   const { t, rate } = P;
   const { a0, a1, takeaway, top, impact, finish } = ph;
@@ -327,7 +321,7 @@ function measure(P, S, ph, lowBound, highBound, opts) {
   else viewAuto = widthRatio < 0.42 ? 'dtl' : 'fo';
   const view = opts.view === 'dtl' || opts.view === 'fo' ? opts.view : viewAuto;
   const square = view === 'dtl' ? (Number.isFinite(yaw) ? 90 - yaw : 0) : (Number.isFinite(yaw) ? yaw : 0);
-  if (square > 28) notes.push(`The camera looks about ${Math.round(square)}° off a square ${view === 'dtl' ? 'down-the-line' : 'face-on'} view, so sideways distances read short. Film square to the target line for tighter numbers.`);
+  if (square > 28) notes.push(`The camera was about ${Math.round(square)}° off a straight ${view === 'dtl' ? 'down-the-line' : 'face-on'} view, so distances read short and nothing is marked worse than borderline. ${view === 'dtl' ? 'Stand directly behind, in line with your hands.' : 'Stand directly in front, square to your chest.'}`);
 
   let handAuto;
   if (view === 'fo') {
@@ -366,7 +360,9 @@ function measure(P, S, ph, lowBound, highBound, opts) {
   for (let i = a1; i <= top; i++) { const c = camAt(i); drift = Math.max(drift, pct(Math.hypot(c[0], c[1]))); }
   // Foot landmarks wander a little on their own, so only a large shared move counts as the camera.
   const shaky = drift > 4.5;
-  if (shaky) notes.push('The picture seems to move during the swing, which throws off the head and hip distances. Prop the phone up or use a tripod for numbers you can trust.');
+  const wild = drift > 12; // a pan or a cut to another camera: positions mean nothing
+  if (wild) notes.push('The picture moves too much during this swing (a pan, a zoom or a cut to another camera) for positions to be measured. Film with the phone propped up and still.');
+  else if (shaky) notes.push('The picture moves during the swing, which throws off the head and hip distances, so nothing is marked worse than borderline. Prop the phone up or use a tripod.');
   const camX = new Float64Array(P.n), camY = new Float64Array(P.n);
 
   // --- time series for the charts (all relative to address) ---
@@ -418,298 +414,74 @@ function measure(P, S, ph, lowBound, highBound, opts) {
   const ratio = down > 0 ? back / down : NaN;
   const frameSec = 1 / rate / slow;
 
-  // --- distance formatting ---
-  const hCm = opts.heightCm > 0 ? opts.heightCm : 0;
-  const dist = (p) => {
-    const a = Math.abs(p);
-    if (!hCm) return `${round1(a)}% of your height`;
-    return opts.units === 'cm' ? `${round1(a * hCm / 100)} cm` : `${round1(a * hCm / 100 / 2.54)} in`;
+  // --- distances in words: inches or centimetres, from the golfer's height (5 ft 9 in if not given) ---
+  const hCm = opts.heightCm > 0 ? opts.heightCm : 175;
+  const metric = opts.units === 'cm';
+  const half = (x) => { const r = Math.round(x * 2) / 2; return Number.isInteger(r) ? String(r) : r.toFixed(1); };
+  const units = {
+    assumed: !(opts.heightCm > 0),
+    tiny: (p) => (metric ? Math.abs(p) * hCm / 100 < 1 : Math.abs(p) * hCm / 254 < 0.4),
+    dist: (p) => {
+      const cm = Math.abs(p) * hCm / 100;
+      return metric ? `${Math.max(1, Math.round(cm))} cm` : `${half(Math.max(0.5, cm / 2.54))} in`;
+    },
   };
-  const sgn = (v) => (v > 0 ? '+' : v < 0 ? '−' : '') + round1(Math.abs(v));
-  const deg = (v) => `${Math.round(v)}°`;
+  const say = hand === 'R'
+    ? { lead: 'left', trail: 'right', Lead: 'Left', Trail: 'Right' }
+    : { lead: 'right', trail: 'left', Lead: 'Right', Trail: 'Left' };
 
   const key = (i) => ({
     i, t: t[i], pelvis: pelvis[i], headUp: headUp[i], headSide: headSide[i], spine: spine[i],
     kneeLead: kneeLead[i], kneeTrail: kneeTrail[i], armLead: armLead[i],
   });
   const kA = key(Math.round(0.5 * (a0 + a1))), kT = key(top), kI = key(impact);
-  // address values are the average over the still stretch, not one frame
+  // setup values are the average over the still stretch, not one frame
   kA.spine = at(spine); kA.kneeLead = at(kneeLead); kA.kneeTrail = at(kneeTrail); kA.armLead = at(armLead);
   kA.pelvis = 0; kA.headUp = 0; kA.headSide = 0;
 
-  // ---------- checks ----------
-  const checks = [];
-  const lowConfidence = !ph.addressSeen;
-  if (lowConfidence) notes.push('The video starts after the swing was already under way, so there is no still address position to measure from. Start recording a second or two before you take the club back.');
+  if (!ph.addressSeen) notes.push('The video starts after the swing was already under way, so there is no still setup position to measure from. Start recording a second or two before you take the club back.');
 
-  // Tempo
-  {
-    let status = grade(ratio, [2.4, 3.6], [2.0, 4.3]);
-    let say, fix = null;
-    const downFrames = Math.max(1, Math.round(down / frameSec));
-    const unreal = down > 0.45 || down < 0.12; // a real downswing takes about a quarter of a second
-    if (unreal) {
-      status = 'info';
-      say = down > 0.45
-        ? `The downswing lasts ${down.toFixed(2)} s in this clip. A real one takes about a quarter of a second, so this looks like slow motion and tempo is not graded. Set “Recorded in slow motion” above, or film at normal speed: phone slow-motion clips change speed part-way through, which breaks the timing.`
-        : `The downswing lasts only ${down.toFixed(2)} s in this clip, faster than a real swing, so tempo is not graded. Check the slow-motion setting above.`;
-    } else if (status === 'good') say = 'Right in the 3-to-1 window that most tour swings share.';
-    else if (ratio < 2.4) {
-      say = 'Your backswing is quick compared with your downswing. A snatched takeaway leaves no time to load before you fire.'
-        + (down > 0.36 ? ' If this clip was filmed in slow motion, set that above first: the timing is off otherwise.' : '');
-      fix = { name: 'Two-beat count', how: 'Say “one-and-two” on the way back and “three” at the ball. Or set a metronome to 56–64 bpm: start the club back on one click and strike on the next.' };
-    } else {
-      say = 'Your backswing takes a long time relative to the hit. A slow, careful backswing often turns into a lunge from the top.';
-      fix = { name: 'Metronome swings', how: 'Set a metronome to 56–64 bpm. Start the club back on one click and strike the ball on the next, so the backswing has to keep moving.' };
+  // --- the finish, face on: do the hips get over the lead foot, and does the trail heel come up? ---
+  const end = Math.min(highBound, Math.max(finish, impact + 1));
+  let fin = null, hold = end;
+  if (view === 'fo') {
+    const last = Math.min(highBound, finish + Math.round(0.5 * rate));
+    if (last - impact >= 0.25 * rate) {
+      let best = -Infinity;
+      for (let i = impact; i <= last; i++) {
+        const v = pct((S.hipX[i] - P.x[lead.ank][i]) * dir);
+        if (v > best) { best = v; hold = i; }
+      }
+      const lift = (toeY, heelY) => pct(toeY - heelY); // how far the heel sits above the toe
+      const seen = Math.min(P.vis[trail.heel][hold], P.vis[trail.toe][hold]) > 0.5;
+      fin = {
+        hips: best,
+        heel: seen ? lift(P.y[trail.toe][hold], P.y[trail.heel][hold]) - lift(py(trail.toe), py(trail.heel)) : NaN,
+      };
     }
-    const fuzzy = !unreal && downFrames <= 10;
-    checks.push({
-      id: 'tempo', title: 'Tempo', at: 'impact', status, weight: 0.6,
-      value: `${ratio.toFixed(1)} : 1`,
-      detail: `${back.toFixed(2)} s back, ${down.toFixed(2)} s down.${fuzzy ? ` The downswing is only ${downFrames} frames of this video, so read the ratio as ±${downFrames <= 6 ? '0.5' : '0.3'}. Filming at 60 frames a second tightens it.` : ''}`,
-      say, fix,
-      gauge: { min: 1, max: 5, lo: 2.4, hi: 3.6, v: ratio, unit: ':1' },
-    });
-  }
-
-  // Head height (both views)
-  {
-    const v = kI.headUp;
-    const status = lowConfidence ? 'info' : grade(v, [-3.5, 2.0], [-6.0, 4.0]);
-    let say, fix = null;
-    if (v < -3.5) {
-      say = 'Your head dips on the way down. A little is normal (tour players drop an inch or two); this much usually means the knees or waist are folding, and you have to stand up at the last moment to make room.';
-      fix = { name: 'Forehead on the wall', how: 'Without a club, take your posture with your forehead resting lightly against a wall or door frame. Make slow turns back and through, keeping the same light pressure the whole way.' };
-    } else if (v > 2.0) {
-      say = 'Your head rises before impact: you are standing up out of your posture, which leads to thin strikes and an open face.';
-      fix = { name: 'Buttons to the ball', how: 'Hit half shots keeping your shirt buttons pointing down at the ball until the club has passed your lead thigh. Feel your chest stay over it.' };
-    } else say = 'Your head stays level from address to impact.';
-    checks.push({
-      id: 'headHeight', title: 'Head height', at: 'impact', status, weight: 0.9,
-      value: `${sgn(v)}%`,
-      detail: `${Math.abs(v) < 0.5 ? 'Level' : (v < 0 ? 'Dropped ' : 'Rose ') + dist(v)} by impact (${sgn(kT.headUp)}% at the top).`,
-      say, fix,
-      gauge: { min: -10, max: 10, lo: -3.5, hi: 2.0, v, unit: '%' },
-    });
   }
 
   const leadLegSeen = Math.min(at(P.vis[lead.knee]), at(P.vis[lead.ank])) > 0.7;
-  if (view === 'dtl') {
-    // Early extension
-    {
-      const v = kI.pelvis;
-      const status = lowConfidence ? 'info' : grade(v, [-99, 2.0], [-99, 3.5]);
-      let say, fix = null;
-      if (v > 2.0) {
-        say = 'Your hips move toward the ball on the way down (early extension). That crowds your arms, so you have to stand up or flip the club to reach the ball: blocks, hooks and heel strikes.';
-        fix = { name: 'Chair drill', how: 'Set up with your backside just touching a chair back or your golf bag. Make slow swings keeping contact: trail cheek on it going back, lead cheek on it coming through.' };
-      } else say = 'Your hips stay back through impact, which leaves your arms room to swing.';
-      checks.push({
-        id: 'hipDepth', title: 'Hips toward the ball', at: 'impact', status, weight: 1.0,
-        value: `${sgn(v)}%`,
-        detail: `${Math.abs(v) < 0.5 ? 'No movement' : dist(v) + (v > 0 ? ' toward the ball' : ' away from the ball')} by impact.`,
-        say, fix,
-        gauge: { min: -6, max: 8, lo: -6, hi: 2.0, v, unit: '%' },
-      });
-    }
-    // Posture
-    {
-      const a = kA.spine, d = kI.spine - kA.spine;
-      const sPost = grade(Math.abs(d), [0, 6], [0, 10]);
-      const sSet = grade(a, [25, 48], [18, 55]);
-      const order = { good: 0, watch: 1, work: 2 };
-      const status = lowConfidence ? 'info' : (order[sPost] >= order[sSet] ? sPost : sSet);
-      let say, fix = null;
-      if (sPost !== 'good' && d < 0) {
-        say = 'You lose your forward bend on the way down: the chest lifts and the club has to find the ball from higher up.';
-        fix = { name: 'Club across the shoulders', how: 'Hold a club across your chest, take your address bend, then turn back and through slowly. Each way, the end of the club should point down at the ball line, not at the horizon.' };
-      } else if (sPost !== 'good') {
-        say = 'You bend further over the ball on the way down, which drops the club behind it.';
-        fix = { name: 'Club across the shoulders', how: 'Hold a club across your chest, take your address bend, then turn back and through slowly, keeping the same tilt to the ground each way.' };
-      } else if (sSet !== 'good' && a < 25) {
-        say = 'You hold your bend, but you start quite upright. Hinge from the hips until your arms hang straight down under your shoulders.';
-        fix = { name: 'Hip hinge', how: 'Stand tall, hold a club along your spine, then push your hips back until the club tilts about 35–40° while it still touches your head and tailbone.' };
-      } else if (sSet !== 'good') {
-        say = 'You hold your bend, but you start hunched well over the ball. Stand a little taller with your weight over your shoelaces.';
-        fix = { name: 'Hip hinge', how: 'Stand tall, hold a club along your spine, then push your hips back until the club tilts about 35–40° while it still touches your head and tailbone.' };
-      } else say = 'You keep the forward bend you set at address all the way to impact.';
-      checks.push({
-        id: 'posture', title: 'Spine bend', at: 'impact', status, weight: 0.9,
-        value: `${sgn(d)}°`,
-        detail: `${deg(a)} at address, ${deg(kT.spine)} at the top, ${deg(kI.spine)} at impact.`,
-        say, fix,
-        gauge: { min: -20, max: 20, lo: -6, hi: 6, v: d, unit: '°' },
-      });
-    }
-    // Knees at address
-    {
-      const l = kA.kneeLead, r = kA.kneeTrail;
-      // down the line the lead leg sits behind the trail leg; only grade it when the tracker can see it
-      const seen = leadLegSeen;
-      const straightest = seen ? Math.max(l, r) : r, deepest = seen ? Math.min(l, r) : r;
-      let status = 'good';
-      if (straightest > 172 || deepest < 138) status = 'work';
-      else if (straightest > 166 || deepest < 146) status = 'watch';
-      if (lowConfidence) status = 'info';
-      let say, fix = null;
-      if (straightest > 166) {
-        say = 'Your legs are close to straight at address. With no flex there is nothing to load into, and the knees tend to buckle later to make up for it.';
-        fix = { name: 'Athletic set-up', how: 'Stand tall, then soften your knees as if you were about to jump: weight on the balls of your feet, kneecaps over your shoelaces. Then hinge from the hips.' };
-      } else if (deepest < 146) {
-        say = 'You are sitting deep into your knees at address, which makes it hard to turn your hips.';
-        fix = { name: 'Athletic set-up', how: 'Stand tall, then soften your knees only until your kneecaps cover your shoelaces. Let the bend come from your hips, not a squat.' };
-      } else say = seen ? 'A soft, athletic flex in both knees at address.' : 'A soft, athletic flex in your trail knee at address.';
-      checks.push({
-        id: 'kneesSetup', title: 'Knee flex at address', at: 'address', status, weight: 0.5,
-        value: seen ? `${deg(r)} / ${deg(l)}` : deg(r),
-        detail: seen
-          ? `Trail knee ${deg(r)}, lead knee ${deg(l)} (180° is a straight leg).`
-          : `Trail knee ${deg(r)} (180° is a straight leg). Your lead leg is hidden behind it from this angle, so it is not graded.`,
-        say, fix,
-        gauge: { min: 130, max: 180, lo: 146, hi: 166, v: straightest, unit: '°' },
-      });
-    }
-    // Trail knee going back
-    {
-      const d = kT.kneeTrail - kA.kneeTrail, vTop = kT.kneeTrail;
-      let status = 'good';
-      if (vTop > 176) status = 'work';
-      else if (vTop > 171 || d > 18) status = 'watch';
-      if (lowConfidence) status = 'info';
-      let say, fix = null;
-      if (status !== 'good' && status !== 'info') {
-        say = 'Your trail leg straightens going back. Once that knee locks, the hips over-turn and slide instead of loading into your trail side.';
-        fix = { name: 'Knee over the laces', how: 'Make slow backswings feeling your trail kneecap stay over your shoelaces and pressure stay on the inside of your trail foot. Stop where you feel the trail glute tighten.' };
-      } else say = 'Your trail knee keeps its flex to the top, so you have something to push from.';
-      const dl = kT.kneeLead - kA.kneeLead;
-      checks.push({
-        id: 'trailKnee', title: 'Trail knee at the top', at: 'top', status, weight: 0.6,
-        value: deg(vTop),
-        detail: `${deg(kA.kneeTrail)} at address to ${deg(vTop)} at the top.${leadLegSeen ? ` Lead knee ${dl < 0 ? 'folded' : 'opened'} ${deg(Math.abs(dl))}.` : ''}`,
-        say, fix,
-        gauge: { min: 140, max: 180, lo: 140, hi: 171, v: vTop, unit: '°' },
-      });
-    }
-  } else {
-    // Hip sway going back
-    {
-      const v = -kT.pelvis; // away from target
-      const status = lowConfidence ? 'info' : grade(v, [-3, 2.5], [-5, 4.5]);
-      let say, fix = null;
-      if (v > 2.5) {
-        say = 'Your hips slide away from the target going back instead of turning. From there you have to slide all the way back to find the ball, and the low point wanders: fat one swing, thin the next.';
-        fix = { name: 'Stick outside the hip', how: 'Push an alignment stick into the ground just outside your trail hip. Make backswings that turn without bumping it: feel your trail hip pocket move back behind you, not sideways.' };
-      } else if (v < -3) {
-        say = 'Your hips drift toward the target going back, a reverse pivot. Your weight ends up on your lead side at the top with nowhere to go.';
-        fix = { name: 'Load the trail heel', how: 'Make slow backswings feeling pressure move into the inside of your trail heel by the time your lead arm is level with the ground.' };
-      } else say = 'Your hips turn in place going back rather than sliding.';
-      checks.push({
-        id: 'sway', title: 'Hip sway going back', at: 'top', status, weight: 0.9,
-        value: `${sgn(v)}%`,
-        detail: `${Math.abs(v) < 0.5 ? 'No drift' : dist(v) + (v > 0 ? ' away from the target' : ' toward the target')} at the top.`,
-        say, fix,
-        gauge: { min: -8, max: 10, lo: -3, hi: 2.5, v, unit: '%' },
-      });
-    }
-    // Shift to the lead side
-    {
-      const v = kI.pelvis;
-      const status = lowConfidence ? 'info' : grade(v, [1.5, 99], [0, 99]);
-      let say, fix = null;
-      if (v < 1.5) {
-        say = v < 0
-          ? 'At impact your hips are still behind where they started: you are hanging back on your trail side, which scoops the ball and bottoms the club out early.'
-          : 'Your hips have barely moved toward the target by impact. Good ball-strikers have shifted clearly onto the lead side before the club arrives.';
-        fix = { name: 'Step-through', how: 'Hit soft shots where your trail foot steps past your lead foot right after impact, like walking after the ball. Then keep that feeling with the foot staying down.' };
-      } else say = 'Your hips have moved onto your lead side by impact.';
-      checks.push({
-        id: 'shift', title: 'Shift to the lead side', at: 'impact', status, weight: 1.0,
-        value: `${sgn(v)}%`,
-        detail: `${Math.abs(v) < 0.5 ? 'No shift' : dist(v) + (v > 0 ? ' toward the target' : ' behind your start')} at impact.`,
-        say, fix,
-        gauge: { min: -6, max: 12, lo: 1.5, hi: 12, v, unit: '%' },
-      });
-    }
-    // Head side to side
-    {
-      const back = -kT.headSide, fwd = kI.headSide;
-      const sBack = grade(back, [-2.5, 3.5], [-4.5, 6]);
-      const sFwd = grade(fwd, [-99, 2.5], [-99, 5]);
-      const order = { good: 0, watch: 1, work: 2 };
-      const status = lowConfidence ? 'info' : (order[sBack] >= order[sFwd] ? sBack : sFwd);
-      let say, fix = null;
-      if (sFwd !== 'good' && order[sFwd] >= order[sBack]) {
-        say = 'Your head has moved ahead of where it started by impact. Getting in front of the ball steepens the club and takes loft off unpredictably.';
-        fix = { name: 'Feet together', how: 'Hit easy shots with your feet touching. You cannot lunge without losing balance, so your head learns to stay behind the ball.' };
-      } else if (sBack !== 'good' && back > 0) {
-        say = 'Your head drifts well off the ball going back. A small move is fine; this much means your whole upper body is sliding and has to slide back in time.';
-        fix = { name: 'Shadow check', how: 'With the sun behind you, put a tee on the shadow of your head. Make backswings keeping the shadow on the tee.' };
-      } else if (sBack !== 'good') {
-        say = 'Your head moves toward the target going back, which tips your upper body the wrong way at the top.';
-        fix = { name: 'Shadow check', how: 'With the sun behind you, put a tee on the shadow of your head. Make backswings keeping the shadow on the tee, or just behind it.' };
-      } else say = 'Your head stays centred going back and behind the ball at impact.';
-      checks.push({
-        id: 'headSide', title: 'Head side to side', at: 'impact', status, weight: 0.8,
-        value: `${sgn(fwd)}%`,
-        detail: `${dist(back)} ${back >= 0 ? 'back' : 'forward'} at the top, ${dist(fwd)} ${fwd >= 0 ? 'ahead of' : 'behind'} its start at impact.`,
-        say, fix,
-        gauge: { min: -8, max: 8, lo: -8, hi: 2.5, v: fwd, unit: '%' },
-      });
-    }
-    // Upper-body lean at the top
-    {
-      const v = kT.spine; // + = away from target
-      const status = lowConfidence ? 'info' : grade(v, [-3, 99], [-8, 99]);
-      let say, fix = null;
-      if (v < -3) {
-        say = 'At the top your upper body leans toward the target (a reverse spine angle). It is hard on the lower back and forces an over-the-top move to start down.';
-        fix = { name: 'Chest over the trail thigh', how: 'Hold a club across your shoulders and turn back until your lead shoulder is under your chin and your breastbone sits over your trail thigh. Your lead shoulder turns down and behind the ball, not up.' };
-      } else say = 'At the top your chest is loaded behind the ball, not leaning at the target.';
-      checks.push({
-        id: 'lean', title: 'Lean at the top', at: 'top', status, weight: 0.8,
-        value: `${sgn(v)}°`,
-        detail: `Upper body ${deg(Math.abs(kA.spine))} ${kA.spine >= 0 ? 'away from' : 'toward'} the target at address, ${deg(Math.abs(v))} ${v >= 0 ? 'away' : 'toward'} at the top, ${deg(Math.abs(kI.spine))} ${kI.spine >= 0 ? 'away' : 'toward'} at impact.`,
-        say, fix,
-        gauge: { min: -20, max: 30, lo: -3, hi: 30, v, unit: '°' },
-      });
-    }
-    // Stance width
-    {
-      const v = Math.abs(px(27) - px(28)) / (Math.abs(px(11) - px(12)) || 1);
-      const status = lowConfidence ? 'info' : grade(v, [0.85, 1.75], [0.7, 2.0]);
-      let say, fix = null;
-      if (v < 0.85) {
-        say = 'Your feet are close together for a full swing. A narrow base makes it hard to stay balanced once you turn hard.';
-        fix = { name: 'Heels under shoulders', how: 'For a mid iron, set the insides of your heels under the outsides of your shoulders. Go a touch wider for the driver and a touch narrower for wedges.' };
-      } else if (v > 1.75) {
-        say = 'Your stance is very wide. It feels stable, but it locks your hips and makes it hard to get onto your lead side.';
-        fix = { name: 'Heels under shoulders', how: 'For a mid iron, set the insides of your heels under the outsides of your shoulders. Go a touch wider for the driver and a touch narrower for wedges.' };
-      } else say = 'A balanced base: wide enough to stay stable, narrow enough to turn.';
-      checks.push({
-        id: 'stance', title: 'Stance width', at: 'address', status, weight: 0.4,
-        value: `${v.toFixed(2)}×`,
-        detail: `Ankles ${v.toFixed(2)} times as far apart as your shoulder joints.`,
-        say, fix,
-        gauge: { min: 0.4, max: 2.4, lo: 0.85, hi: 1.75, v, unit: '×' },
-      });
-    }
-  }
-
-  const FOCUS = {
-    tempo: 'your tempo', headHeight: 'your head height', hipDepth: 'your hips moving toward the ball', posture: 'your spine bend',
-    kneesSetup: 'your knee flex at address', trailKnee: 'your trail knee', sway: 'your hip sway', shift: 'your shift to the lead side',
-    headSide: 'your head position', lean: 'your lean at the top', stance: 'your stance width',
+  const downFrames = Math.max(1, Math.round(down / frameSec));
+  const m = {
+    view, graded: ph.addressSeen && !wild, ungraded: wild ? 'moving' : 'late', shaky, offSquare: square,
+    tempo: {
+      back, down, ratio,
+      unreal: down > 0.45 ? 'slow' : down < 0.12 ? 'fast' : null, // a real downswing takes about a quarter of a second
+      fuzzy: downFrames <= 6 ? '0.5' : downFrames <= 10 ? '0.3' : '',
+    },
+    head: { upTop: kT.headUp, upImpact: kI.headUp, sideTop: kT.headSide, sideImpact: kI.headSide },
+    hips: { top: kT.pelvis, impact: kI.pelvis },
+    spine: { address: kA.spine, top: kT.spine, impact: kI.spine },
+    knee: { trail0: kA.kneeTrail, lead0: kA.kneeLead, trailTop: kT.kneeTrail, leadSeen: leadLegSeen },
+    stance: Math.abs(px(27) - px(28)) / (Math.abs(px(11) - px(12)) || 1),
+    finish: fin,
   };
-  for (const c of checks) c.focus = FOCUS[c.id];
-  const rank = { work: 3, watch: 2, good: 1, info: 0 };
-  const worst = checks.filter((c) => c.status === 'work' || c.status === 'watch')
-    .sort((p, q) => (rank[q.status] * 10 + q.weight) - (rank[p.status] * 10 + p.weight))[0] || null;
 
-  const end = Math.min(highBound, Math.max(finish, impact + 1));
   return {
     view, viewAuto, hand, handAuto, dir, lead: hand === 'R' ? 'L' : 'R',
     yaw, widthRatio, bodyPx, shaky, drift, notes,
-    idx: { start: lowBound, a0, a1, takeaway, top, impact, finish: end, end: highBound },
+    idx: { start: lowBound, a0, a1, takeaway, top, impact, finish: end, hold, end: highBound },
     time: { takeaway: t[takeaway], top: t[top], impact: ph.exact, finish: t[end] },
     addressSeen: ph.addressSeen, leadLegSeen,
     tempo: { back, down, ratio, frameSec },
@@ -717,9 +489,8 @@ function measure(P, S, ph, lowBound, highBound, opts) {
     hands: { x: S.hx, y: S.hy },
     ref: { hipX: hip0x, hipY: hip0y, headX: head0x, headY: head0y },
     key: { address: kA, top: kT, impact: kI },
-    turn,
-    checks,
-    startHere: worst ? worst.id : null,
+    turn, m, units, say,
+    findings: diagnose(m, units, say),
     labels: { view: TEXT.views[view], hand: TEXT.hands[hand] },
   };
 }
@@ -771,28 +542,4 @@ export function analyze(raw, opts = {}) {
     return measure(P, S, ph, lo, hi, opts);
   });
   return { ok: true, P, swings, tracked: P.trackedFrac };
-}
-
-export const PHASES = ['Address', 'Backswing', 'Downswing', 'Follow-through', 'Finish'];
-
-export function phaseAt(sw, i) {
-  const x = sw.idx;
-  if (i < x.takeaway) return 0;
-  if (i < x.top) return 1;
-  if (i < x.impact) return 2;
-  if (i < x.finish) return 3;
-  return 4;
-}
-
-// Plain-text summary, for copying to a coach or handing to Claude.
-export function summarize(sw, extra = {}) {
-  const L = [];
-  L.push(`Golf swing, ${sw.labels.view.toLowerCase()} view, ${sw.labels.hand.toLowerCase()}${extra.club ? ', ' + extra.club : ''}.`);
-  L.push(`Tempo ${sw.tempo.ratio.toFixed(1)}:1 (${sw.tempo.back.toFixed(2)}s back, ${sw.tempo.down.toFixed(2)}s down).`);
-  const word = { good: 'OK', watch: 'WATCH', work: 'NEEDS WORK', info: 'INFO' };
-  for (const c of sw.checks) if (c.id !== 'tempo') L.push(`${c.title}: ${c.value} [${word[c.status]}]. ${c.detail}`);
-  if (sw.turn) L.push(`Estimated turn at the top (single-camera 3D guess): shoulders ${Math.round(sw.turn.shoulders)}°, hips ${Math.round(sw.turn.hips)}°.`);
-  for (const n of sw.notes) L.push(`Note: ${n}`);
-  L.push('Measured from one phone camera with 2D pose tracking. Distances are relative to address, as a share of body height.');
-  return L.join('\n');
 }
