@@ -54,7 +54,7 @@ test('a late start and a clip ending at the bottom cannot produce coaching', () 
 });
 
 test('do not fill in missing events, hidden hands or cropped feet', () => {
-  for (const [from, to] of [[90, 101], [84, 99], [107, 115]]) {
+  for (const [from, to] of [[90, 101], [84, 99], [107, 115], [115, 123]]) {
     const raw = example();
     for (let i = from; i <= to; i++) raw.frames[i].lm = raw.frames[i].wl = null;
     assert.equal(analyze(raw).ok, false);
@@ -105,9 +105,47 @@ test('mirroring with swapped labels and saved hand preserves the direction of hi
     }
   }
   const [sw] = analyze(raw, { hand: 'R' }).swings;
-  assert.equal(sw.say.lead, 'left');
+  assert.equal(sw.say.lead, 'front');
   assert.equal(sw.dir, -original.dir);
   assert.ok(Math.abs(sw.m.hips.top - original.m.hips.top) < 0.01);
   assert.ok(Math.abs(sw.m.hips.impact - original.m.hips.impact) < 0.01);
   assert.match(sw.notes.join(' '), /mirrored/);
+});
+
+test('a saved hand conflicting with the clip cannot give a wrong-side drill', () => {
+  const [sw] = analyze(example(), { hand: 'L' }).swings;
+  const first = prioritise(sw.findings).first;
+  assert.doesNotMatch(first.home.how + first.saw, /left|right/i);
+});
+
+test('a hidden finish hip invalidates only the finish measurement', () => {
+  const raw = example();
+  raw.frames[135].lm[23 * 4 + 3] = 0.1;
+  const [sw] = analyze(raw).swings;
+  assert.equal(sw.m.finish, null);
+  assert.equal(sw.findings.find(f => f.id === 'finish').status, 'info');
+  assert.equal(prioritise(sw.findings).first.id, 'sway');
+});
+
+test('synthetic narrow profile needs a visible facing cue', () => {
+  const raw = example();
+  for (const { lm, wl } of raw.frames) {
+    for (const i of [11, 23]) {
+      const x = 0.5 * (lm[i * 4] + lm[i * 4 + 4]);
+      lm[i * 4] = lm[i * 4 + 4] = x;
+    }
+    for (let i = 0; i < wl.length; i += 4) [wl[i], wl[i + 2]] = [wl[i + 2], -wl[i]];
+    for (const i of [0, 7, 8, 29, 30, 31, 32]) lm[i * 4 + 3] = 0.01;
+  }
+  const [sw] = analyze(raw).swings;
+  assert.equal(sw.view, 'dtl');
+  assert.equal(sw.m.ungraded, 'unclear');
+  for (const { lm } of raw.frames) {
+    lm[30 * 4 + 3] = lm[32 * 4 + 3] = 1;
+    lm[32 * 4] = lm[30 * 4] + 0.04;
+  }
+  const [visible] = analyze(raw).swings;
+  assert.ok(visible.m.graded);
+  assert.equal(visible.dir, 1);
+  assert.equal(visible.findings.find(f => f.id === 'level').status, 'info');
 });

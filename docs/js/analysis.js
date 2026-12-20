@@ -275,8 +275,8 @@ function incomplete(raw, P, S, sw, ph) {
   const { a0, a1, takeaway, top, impact } = ph;
   if (!ph.addressSeen || a0 === a1 || takeaway >= top) return 'late';
   if (!sw.B || impact <= top || impact >= sw.B.a || S.u[impact] > LO) return 'incomplete';
-  for (let i = a0; i <= impact; i++) if (!P.ok[i]) return 'gap';
-  for (const i of [a0, a1, takeaway, top, impact]) {
+  for (let i = a0; i <= ph.through; i++) if (!P.ok[i]) return 'gap';
+  for (const i of [a0, a1, takeaway, top, impact, ph.through]) {
     const seen = (k) => visible(raw.frames[i].lm, k);
     if (!seen(23) || !seen(24) || !(seen(15) || seen(16)) ||
         !(seen(11) || seen(12)) || !(seen(27) || seen(28))) return 'gap';
@@ -291,12 +291,14 @@ const TEXT = {
   hands: { R: 'Right-handed', L: 'Left-handed' },
 };
 
-function measure(P, S, ph, lowBound, highBound, opts) {
+function measure(raw, P, S, ph, lowBound, highBound, opts) {
   const { t, rate } = P;
   const { a0, a1, takeaway, top, impact, finish } = ph;
   const at = (arr) => mean(arr, a0, a1); // address value
   const px = (k) => at(P.x[k]), py = (k) => at(P.y[k]);
   const notes = [];
+  const seenAt = (i, ...keys) => keys.every(k => visible(raw.frames[i].lm, k));
+  const setupSeen = (...keys) => seenAt(a0, ...keys) && seenAt(a1, ...keys);
 
   // --- how big is the golfer in the picture ---
   const seg2 = (a, b, i) => Math.hypot(P.x[a][i] - P.x[b][i], P.y[a][i] - P.y[b][i]);
@@ -345,7 +347,9 @@ function measure(P, S, ph, lowBound, highBound, opts) {
   const view = opts.view === 'dtl' || opts.view === 'fo' ? opts.view : viewAuto;
   const square = view === 'dtl' ? 90 - yaw : yaw;
   const unclearView = !Number.isFinite(yaw) || view !== widthView || view !== viewAuto;
-  if (unclearView) notes.push('I could not confirm the camera angle. Check the view under Change or film again from straight on or directly behind.');
+  if (unclearView) notes.push(viewAuto !== view && viewAuto === widthView
+    ? 'The selected view conflicts with the picture. Check the camera angle under Change.'
+    : 'I could not confirm the camera angle. Film again from straight on or directly behind.');
   else if (square > 28) notes.push(view === 'dtl'
     ? 'The camera looks off line. Film from behind, in line with your hands and looking toward the target.'
     : 'The camera looks off line. Film from directly in front, square to your chest.');
@@ -355,11 +359,12 @@ function measure(P, S, ph, lowBound, highBound, opts) {
   const faceOn = view === 'fo';
   const backDir = Math.sign(S.rx[top] - at(S.rx));
   const through = Math.sign(S.rx[ph.through] - at(S.rx));
-  const toes = px(31) + px(32) - px(29) - px(30);
-  const nose = 2 * px(0) - px(7) - px(8);
+  const toes = (setupSeen(31, 29) ? px(31) - px(29) : 0) +
+    (setupSeen(32, 30) ? px(32) - px(30) : 0);
+  const nose = setupSeen(0, 7, 8) ? 2 * px(0) - px(7) - px(8) : 0;
   const dir = faceOn ? -backDir : Math.sign(toes + nose);
   const unclearDirection = !dir || (faceOn
-    ? through !== dir || Math.sign(px(12) - px(11)) !== Math.sign(px(24) - px(23))
+    ? !setupSeen(11, 12) || px(12) === px(11) || through !== dir || Math.sign(px(12) - px(11)) !== Math.sign(px(24) - px(23))
     : toes * nose < 0);
   if (unclearDirection) notes.push('The body and hand positions do not give a clear direction. Film one full swing with both feet and hands in view.');
   const handAuto = (faceOn ? backDir * (px(12) - px(11)) : dir) > 0 ? 'R' : 'L';
@@ -438,7 +443,9 @@ function measure(P, S, ph, lowBound, highBound, opts) {
       return metric ? `${Math.max(1, Math.round(cm))} cm` : `${Math.max(0.5, Math.round(cm / 2.54 * 2) / 2)} in`;
     },
   };
-  const say = hand === 'R'
+  // A saved preference alone cannot identify the anatomical side on a mirrored clip.
+  const say = hand !== handAuto ? { lead: 'front', trail: 'back', Lead: 'Front', Trail: 'Back' }
+    : hand === 'R'
     ? { lead: 'left', trail: 'right', Lead: 'Left', Trail: 'Right' }
     : { lead: 'right', trail: 'left', Lead: 'Right', Trail: 'Left' };
 
@@ -452,15 +459,12 @@ function measure(P, S, ph, lowBound, highBound, opts) {
   kA.pelvis = 0; kA.headUp = 0; kA.headSide = 0;
 
   // Use the observed slowdown, never the most flattering hip position since impact.
-  const finishSeen = finish !== null && !!P.ok[finish];
+  const finishSeen = finish !== null && !!P.ok[finish] && seenAt(finish, 23, 24);
   const end = finishSeen ? finish : highBound;
-  const fin = view === 'fo' && finishSeen && P.vis[lead.ank][end] > 0.5
+  const fin = view === 'fo' && finishSeen && seenAt(end, lead.ank)
     ? { hips: pct((S.hipX[end] - P.x[lead.ank][end]) * dir) } : null;
 
   const leadLegSeen = Math.min(at(P.vis[lead.knee]), at(P.vis[lead.ank])) > 0.7;
-  const seenAt = (i, ...keys) => keys.every(k => P.vis[k][i] > 0.5 &&
-    P.fx[k][i] >= 0 && P.fx[k][i] <= P.W && P.fy[k][i] >= 0 && P.fy[k][i] <= P.H);
-  const setupSeen = (...keys) => seenAt(a0, ...keys) && seenAt(a1, ...keys);
   const awayFromAnkle = k => ((P.x[k][top] - P.x[trail.ank][top]) - (px(k) - px(trail.ank))) * dir < 0;
   const trailMoved = setupSeen(trail.knee, trail.ank) && seenAt(top, trail.knee, trail.ank) &&
     awayFromAnkle(trail.hip) && awayFromAnkle(trail.knee);
@@ -474,7 +478,10 @@ function measure(P, S, ph, lowBound, highBound, opts) {
     },
     head: { seen: setupSeen(7, 8) && seenAt(impact, 7, 8), upTop: kT.headUp, upImpact: kI.headUp, sideTop: kT.headSide, sideImpact: kI.headSide },
     hips: { trailMoved, top: kT.pelvis, impact: kI.pelvis },
-    spine: { address: kA.spine, top: kT.spine, impact: kI.spine },
+    spine: {
+      address: setupSeen(11, 12) ? kA.spine : NaN,
+      top: seenAt(top, 11, 12) ? kT.spine : NaN,
+    },
     knee: {
       trail0: setupSeen(trail.knee, trail.ank) ? kA.kneeTrail : NaN,
       lead0: kA.kneeLead, leadSeen: leadLegSeen,
@@ -497,7 +504,10 @@ function measure(P, S, ph, lowBound, highBound, opts) {
     key: { address: kA, top: kT, impact: kI },
     m, units, say,
     findings: diagnose(m, units, say),
-    labels: { view: TEXT.views[view], hand: TEXT.hands[hand] },
+    labels: {
+      view: unclearView ? 'View unclear' : TEXT.views[view],
+      hand: unclearDirection || unclearView ? 'Hand unclear' : TEXT.hands[hand],
+    },
   };
 }
 
@@ -551,7 +561,7 @@ export function analyze(raw, opts = {}) {
     const ph = refine(P, S, sws[j], lo, hi);
     const problem = incomplete(raw, P, S, sws[j], ph);
     if (problem) { reason ??= problem; continue; }
-    swings.push(measure(P, S, ph, lo, hi, opts));
+    swings.push(measure(raw, P, S, ph, lo, hi, opts));
   }
   if (!swings.length) return { ok: false, reason, tracked: P.trackedFrac, P };
   return { ok: true, P, swings, tracked: P.trackedFrac };

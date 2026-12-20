@@ -54,8 +54,8 @@ export function diagnose(m, U, w) {
 
     const lean = m.spine.top;
     add('reverse', 'Upper body at the top', 'lean', 'top', 4,
-      [row('Shoulders relative to hips', Math.abs(lean) < 1.5 ? 'upright' : `${deg(Math.abs(lean))} ${lean > 0 ? 'away from' : 'toward'} the target`)],
-      'This line joins the middle of your hips and shoulders. It cannot tell which foot carries your weight.');
+      Number.isFinite(lean) ? [row('Shoulders relative to hips', Math.abs(lean) < 1.5 ? 'upright' : `${deg(Math.abs(lean))} ${lean > 0 ? 'away from' : 'toward'} the target`)] : null,
+      Number.isFinite(lean) ? 'This line joins the middle of your hips and shoulders. It cannot tell which foot carries your weight.' : hidden);
 
     const v = m.hips.impact;
     const little = below(v, IMPACT_IN[0]), far = above(v, IMPACT_IN[1]);
@@ -88,8 +88,8 @@ export function diagnose(m, U, w) {
     const setup = [row('Forward tilt from vertical', deg(m.spine.address))];
     if (Number.isFinite(k.trail0)) setup.push(row(`${w.Trail} knee angle`, deg(k.trail0)));
     if (k.leadSeen && Number.isFinite(k.lead0)) setup.push(row(`${w.Lead} knee angle`, deg(k.lead0)));
-    add('setup', 'Posture at setup', 'posture', 'address', 1, setup,
-      'The line runs from hips to shoulders. Knee angles are estimates in this view. A straight line is 180°.');
+    add('setup', 'Posture at setup', 'posture', 'address', 1, Number.isFinite(m.spine.address) ? setup : null,
+      Number.isFinite(m.spine.address) ? 'The line runs from hips to shoulders. Knee angles are estimates in this view. A straight line is 180°.' : hidden);
     const kneeSeen = Number.isFinite(k.trailTop) && Number.isFinite(k.trail0);
     add('trailKnee', `${w.Trail} knee at the top`, 'trailKnee', 'top', 3,
       kneeSeen ? [row('Knee angle from setup to top', `${deg(k.trail0)} → ${deg(k.trailTop)}`)] : null,
