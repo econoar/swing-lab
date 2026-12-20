@@ -166,3 +166,19 @@ test('suspect playback speed withholds suggestions until it can be corrected', (
   const [corrected] = analyze(raw, { slowFactor: 2 }).swings;
   assert.equal(prioritise(corrected.findings).first.id, 'sway');
 });
+
+test('multiple swings keep distinct windows and the second survives a gap in the first', () => {
+  const raw = example();
+  const n = raw.frames.length;
+  raw.frames = [...raw.frames, ...raw.frames].map((f, i) => ({ ...f, t: i / 60 }));
+  const { swings } = locate(raw);
+  assert.equal(swings.length, 2);
+  assert.ok(swings[0].to < swings[1].top);
+  const second = analyze(raw, { near: swings[1].impact });
+  assert.equal(second.swings.length, 1);
+  assert.equal(second.swings[0].idx.impact, n + 111);
+  raw.frames[96].lm = null;
+  const remaining = analyze(raw);
+  assert.equal(remaining.swings.length, 1);
+  assert.equal(remaining.swings[0].idx.impact, n + 111);
+});

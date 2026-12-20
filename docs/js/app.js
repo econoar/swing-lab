@@ -170,7 +170,7 @@ const PROBLEMS = {
   incomplete: ['I missed the follow-through', 'Keep recording until your hands finish high and stop moving. Leave room above your head.'],
   gap: ['I lost track during the swing', 'Film one golfer in good light. Keep the hands, hips and feet in view from setup through the finish.'],
   nobody: ['Could not find a golfer in the picture', 'The tracker needs your whole body in view, feet included, in decent light. Move the phone back a little and try again.'],
-  noswing: ['Could not find a full swing', 'It looks for both hands going up to shoulder height or higher, coming down through the ball and finishing high. Chips and pitches do not register, and neither does a clip that starts halfway through the backswing.'],
+  noswing: ['Could not find a full swing', 'Trim to one normal-speed swing, including a still setup and a high finish. Keep both hands in view above shoulder height. Short chips and pitches may not register.'],
   engine: ['The tracker could not start', 'Check your connection so the browser can download the tracker. If that fails, reload the page in a current version of Chrome or Safari.'],
   nogl: ['Graphics support is unavailable', 'Try opening this page directly in Chrome or Safari. If you use a computer, check that hardware acceleration is enabled.'],
 };
@@ -280,7 +280,11 @@ async function trackTake(tk, signal) {
 }
 
 async function run(file) {
-  if (S.busy) { S.busy.abort(); try { await S.running; } catch (_) { /* it was stopped */ } }
+  if (S.busy) {
+    S.busy.abort();
+    await S.running;
+    if (S.busy) return;
+  }
   const ctl = new AbortController();
   S.busy = ctl;
   S.running = (async () => {
@@ -325,16 +329,23 @@ async function run(file) {
         takes = [{ from: 0, to: dur, near: undefined, raw: null }];
       }
 
-      setWork('Measuring your swing', '', 0);
-      takes[0].raw = await trackTake(takes[0], ctl.signal);
-      let r = analyze(takes[0].raw, { ...readOpts(), near: takes[0].near });
+      // A gesture or a tracking gap in the first coarse window should not
+      // hide a valid swing later in the clip. Stop after the first usable one.
+      let r, first = 0;
+      for (; first < takes.length; first++) {
+        setWork(first ? 'Checking the next swing' : 'Measuring your swing', '', 0);
+        const tk = takes[first];
+        tk.raw = await trackTake(tk, ctl.signal);
+        r = analyze(tk.raw, { ...readOpts(), near: tk.near });
+        if (r.ok) break;
+        tk.raw = null;
+      }
       if (!r.ok) throw fail(r.reason === 'lost' ? 'nobody' : r.reason);
-      if (takes.length === 1 && takes[0].near === undefined && r.swings.length > 1) {
-        // a short clip with several swings in it: they all share one track
-        const all = r.swings.filter((s) => s.addressSeen);
-        const list = all.length ? all : r.swings;
-        takes = list.slice(0, 12).map((s) => ({ from: takes[0].from, to: takes[0].to, near: s.time.impact, raw: takes[0].raw }));
-        r = analyze(takes[0].raw, { ...readOpts(), near: takes[0].near });
+      takes = takes.slice(first);
+      if (!scan && r.swings.length > 1) {
+        // Share the single track, including the already measured first result.
+        const [tk] = takes;
+        takes = r.swings.slice(0, 12).map(s => ({ ...tk, near: s.time.impact }));
       }
       $('workCanvas').width = 0;
       S.kind = 'video'; S.takes = takes; S.current = 0;
@@ -384,6 +395,7 @@ async function switchTake(j) {
     setFrame(S.f); // restore the frame under the previous report's evidence
     if (!ctl.signal.aborted && e?.name !== 'AbortError') showProblem(e && e.code ? e.code : 'engine');
   } finally {
+    $('workCanvas').width = 0;
     if (S.busy === ctl) S.busy = null;
   }
 }
@@ -445,7 +457,7 @@ function buildReport() {
     const b = el('button', null, `Swing ${j + 1}`);
     b.type = 'button';
     b.setAttribute('aria-pressed', String(j === S.current));
-    b.addEventListener('click', () => switchTake(j));
+    b.addEventListener('click', () => { if (!S.busy) S.running = switchTake(j); });
     takes.append(b);
   });
 

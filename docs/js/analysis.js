@@ -514,7 +514,7 @@ function measure(raw, P, S, ph, lowBound, highBound, opts) {
 
 // ---------- public API ----------
 
-function bounds(P, S, swings, j) {
+function bounds(P, swings, j) {
   // each swing owns the stretch from the previous swing's finish to the next swing's start
   const prev = swings[j - 1], next = swings[j + 1];
   const lo = prev ? (prev.B ? prev.B.pk : prev.lo) : 0;
@@ -530,11 +530,12 @@ export function locate(raw) {
   const sws = findSwings(P, S);
   const out = [];
   sws.forEach((sw, j) => {
-    const [lo, hi] = bounds(P, S, sws, j);
+    if (!sw.B) return; // a last lowering of the arms is not a full swing
+    const [lo, hi] = bounds(P, sws, j);
     const ph = refine(P, S, sw, lo, hi);
     const k = ph.k >= 2.5 ? ph.k : 1; // a coarse pass cannot tell 1× from 2×; only stretch for clear slow motion
     const from = Math.max(P.t[lo], P.t[ph.takeaway] - 1.0 * k);
-    const to = Math.min(P.t[hi], Math.max(ph.exact + 1.3 * k, P.t[ph.finish ?? sw.B?.pk ?? sw.lo] + 0.3 * k));
+    const to = Math.min(P.t[hi], Math.max(ph.exact + 1.3 * k, P.t[ph.finish ?? sw.B.pk] + 0.3 * k));
     out.push({ from, to, top: P.t[ph.top], impact: ph.exact, addressSeen: ph.addressSeen, k });
   });
   return { tracked: P.trackedFrac, swings: out };
@@ -558,7 +559,7 @@ export function analyze(raw, opts = {}) {
   const swings = [];
   let reason;
   for (const j of pick) {
-    const [lo, hi] = bounds(P, S, sws, j);
+    const [lo, hi] = bounds(P, sws, j);
     const ph = refine(P, S, sws[j], lo, hi);
     const problem = incomplete(raw, P, S, sws[j], ph);
     if (problem) { reason ??= problem; continue; }

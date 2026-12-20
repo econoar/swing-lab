@@ -1477,7 +1477,7 @@ function measure(raw, P, S2, ph, lowBound, highBound, opts) {
     }
   };
 }
-function bounds(P, S2, swings, j) {
+function bounds(P, swings, j) {
   const prev = swings[j - 1], next = swings[j + 1];
   const lo = prev ? prev.B ? prev.B.pk : prev.lo : 0;
   const hi = next ? Math.max(swings[j].B ? swings[j].B.pk : swings[j].lo, next.A.a - 1) : P.n - 1;
@@ -1490,11 +1490,12 @@ function locate(raw) {
   const sws = findSwings(P, S2);
   const out = [];
   sws.forEach((sw, j) => {
-    const [lo, hi] = bounds(P, S2, sws, j);
+    if (!sw.B) return;
+    const [lo, hi] = bounds(P, sws, j);
     const ph = refine(P, S2, sw, lo, hi);
     const k = ph.k >= 2.5 ? ph.k : 1;
     const from = Math.max(P.t[lo], P.t[ph.takeaway] - 1 * k);
-    const to = Math.min(P.t[hi], Math.max(ph.exact + 1.3 * k, P.t[ph.finish ?? sw.B?.pk ?? sw.lo] + 0.3 * k));
+    const to = Math.min(P.t[hi], Math.max(ph.exact + 1.3 * k, P.t[ph.finish ?? sw.B.pk] + 0.3 * k));
     out.push({ from, to, top: P.t[ph.top], impact: ph.exact, addressSeen: ph.addressSeen, k });
   });
   return { tracked: P.trackedFrac, swings: out };
@@ -1514,7 +1515,7 @@ function analyze(raw, opts = {}) {
   const swings = [];
   let reason;
   for (const j of pick2) {
-    const [lo, hi] = bounds(P, S2, sws, j);
+    const [lo, hi] = bounds(P, sws, j);
     const ph = refine(P, S2, sws[j], lo, hi);
     const problem = incomplete(raw, P, S2, sws[j], ph);
     if (problem) {
@@ -2157,7 +2158,7 @@ var PROBLEMS = {
   incomplete: ["I missed the follow-through", "Keep recording until your hands finish high and stop moving. Leave room above your head."],
   gap: ["I lost track during the swing", "Film one golfer in good light. Keep the hands, hips and feet in view from setup through the finish."],
   nobody: ["Could not find a golfer in the picture", "The tracker needs your whole body in view, feet included, in decent light. Move the phone back a little and try again."],
-  noswing: ["Could not find a full swing", "It looks for both hands going up to shoulder height or higher, coming down through the ball and finishing high. Chips and pitches do not register, and neither does a clip that starts halfway through the backswing."],
+  noswing: ["Could not find a full swing", "Trim to one normal-speed swing, including a still setup and a high finish. Keep both hands in view above shoulder height. Short chips and pitches may not register."],
   engine: ["The tracker could not start", "Check your connection so the browser can download the tracker. If that fails, reload the page in a current version of Chrome or Safari."],
   nogl: ["Graphics support is unavailable", "Try opening this page directly in Chrome or Safari. If you use a computer, check that hardware acceleration is enabled."]
 };
@@ -2273,10 +2274,8 @@ async function trackTake(tk, signal) {
 async function run(file) {
   if (S.busy) {
     S.busy.abort();
-    try {
-      await S.running;
-    } catch (_) {
-    }
+    await S.running;
+    if (S.busy) return;
   }
   const ctl = new AbortController();
   S.busy = ctl;
@@ -2321,15 +2320,20 @@ async function run(file) {
       } else {
         takes = [{ from: 0, to: dur, near: void 0, raw: null }];
       }
-      setWork("Measuring your swing", "", 0);
-      takes[0].raw = await trackTake(takes[0], ctl.signal);
-      let r = analyze(takes[0].raw, { ...readOpts(), near: takes[0].near });
+      let r, first = 0;
+      for (; first < takes.length; first++) {
+        setWork(first ? "Checking the next swing" : "Measuring your swing", "", 0);
+        const tk = takes[first];
+        tk.raw = await trackTake(tk, ctl.signal);
+        r = analyze(tk.raw, { ...readOpts(), near: tk.near });
+        if (r.ok) break;
+        tk.raw = null;
+      }
       if (!r.ok) throw fail(r.reason === "lost" ? "nobody" : r.reason);
-      if (takes.length === 1 && takes[0].near === void 0 && r.swings.length > 1) {
-        const all = r.swings.filter((s) => s.addressSeen);
-        const list = all.length ? all : r.swings;
-        takes = list.slice(0, 12).map((s) => ({ from: takes[0].from, to: takes[0].to, near: s.time.impact, raw: takes[0].raw }));
-        r = analyze(takes[0].raw, { ...readOpts(), near: takes[0].near });
+      takes = takes.slice(first);
+      if (!scan && r.swings.length > 1) {
+        const [tk] = takes;
+        takes = r.swings.slice(0, 12).map((s) => ({ ...tk, near: s.time.impact }));
       }
       $("workCanvas").width = 0;
       S.kind = "video";
@@ -2380,6 +2384,7 @@ async function switchTake(j) {
     setFrame(S.f);
     if (!ctl.signal.aborted && e?.name !== "AbortError") showProblem(e && e.code ? e.code : "engine");
   } finally {
+    $("workCanvas").width = 0;
     if (S.busy === ctl) S.busy = null;
   }
 }
@@ -2442,7 +2447,9 @@ function buildReport() {
     const b = el("button", null, `Swing ${j + 1}`);
     b.type = "button";
     b.setAttribute("aria-pressed", String(j === S.current));
-    b.addEventListener("click", () => switchTake(j));
+    b.addEventListener("click", () => {
+      if (!S.busy) S.running = switchTake(j);
+    });
     takes.append(b);
   });
   const notes = $("notes");
