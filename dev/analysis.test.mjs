@@ -182,3 +182,31 @@ test('multiple swings keep distinct windows and the second survives a gap in the
   assert.equal(remaining.swings.length, 1);
   assert.equal(remaining.swings[0].idx.impact, n + 111);
 });
+
+// The hands blur just after the bottom of the swing. One unseen stretch there must
+// not discard a swing whose follow-through shows the hands again.
+const hideHands = (raw, from, to) => ({
+  ...raw,
+  frames: raw.frames.map((f, i) => {
+    if (i < from || i > to) return f;
+    const lm = Float32Array.from(f.lm);
+    lm[15 * 4 + 3] = lm[16 * 4 + 3] = 0.1;
+    return { ...f, lm };
+  }),
+});
+
+test('blurred hands just after impact do not reject a swing with a visible follow-through', () => {
+  const raw = example();
+  const [original] = analyze(raw).swings;
+  const { impact } = original.idx;
+  const result = analyze(hideHands(raw, impact + 1, impact + 12));
+  assert.ok(result.ok, result.reason);
+  assert.equal(result.swings[0].idx.impact, impact);
+  assert.equal(prioritise(result.swings[0].findings).first.id, 'sway');
+});
+
+test('a follow-through that never shows the hands is still rejected', () => {
+  const raw = example();
+  const { impact } = analyze(raw).swings[0].idx;
+  assert.equal(analyze(hideHands(raw, impact + 1, raw.frames.length - 1)).reason, 'gap');
+});

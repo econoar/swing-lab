@@ -277,9 +277,16 @@ function incomplete(raw, P, S, sw, ph) {
   if (!ph.addressSeen || a0 === a1 || takeaway >= top) return 'late';
   if (!sw.B || impact <= top || impact >= sw.B.a || S.u[impact] > LO) return 'incomplete';
   for (let i = a0; i <= ph.through; i++) if (!P.ok[i]) return 'gap';
+  // The hands blur as they pass the bottom, so one unseen frame there is normal.
+  // Ask instead that the follow-through shows a hand at some point.
+  let handsAfter = false;
+  for (let i = impact + 1; i <= sw.B.pk && !handsAfter; i++) {
+    handsAfter = visible(raw.frames[i].lm, 15) || visible(raw.frames[i].lm, 16);
+  }
+  if (!handsAfter) return 'gap';
   for (const i of [a0, a1, takeaway, top, impact, ph.through]) {
     const seen = (k) => visible(raw.frames[i].lm, k);
-    if (!seen(23) || !seen(24) || !(seen(15) || seen(16)) ||
+    if (!seen(23) || !seen(24) || !(i === ph.through || seen(15) || seen(16)) ||
         !(seen(11) || seen(12)) || !(seen(27) || seen(28))) return 'gap';
   }
   return null;
