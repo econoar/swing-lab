@@ -1,20 +1,12 @@
 // usage: node dev/run.mjs <dump.json> [jsonOpts]   — run the analysis on a saved pose track
 // opts: anything analyze() takes, plus locate (list swings), slice ([from, to] frames), miss, summary
 import fs from 'node:fs';
+import { unpack } from '../docs/js/example.js';
 import { analyze, locate } from '../docs/js/analysis.js';
 import { prioritise, summarise } from '../docs/js/coach.js';
 const [file, optsJson] = process.argv.slice(2);
 const d = JSON.parse(fs.readFileSync(file, 'utf8'));
-const unpack = (d) => d.lm.map((a, i) => {
-  const lm = new Float32Array(132), wl = new Float32Array(132), w = d.wl[i];
-  for (let k = 0; k < 33; k++) {
-    lm[k * 4] = a[k * 4] / 1e4; lm[k * 4 + 1] = a[k * 4 + 1] / 1e4; lm[k * 4 + 2] = a[k * 4 + 2] / 1e3; lm[k * 4 + 3] = a[k * 4 + 3] / 100;
-    wl[k * 4] = w[k * 3] / 1e3; wl[k * 4 + 1] = w[k * 3 + 1] / 1e3; wl[k * 4 + 2] = w[k * 3 + 2] / 1e3;
-  }
-  return { t: d.t0 + i / d.rate, lm, wl };
-});
-// a dump from dev/extract, or the packed example that ships with the app
-const raw = { frames: d.frames ? d.frames.map((f) => ({ t: f.t, lm: f.lm, wl: f.wl })) : unpack(d), width: d.width, height: d.height };
+const raw = d.frames ? d : unpack(d);
 const opts = optsJson ? JSON.parse(optsJson) : {};
 if (opts.slice) raw.frames = raw.frames.slice(opts.slice[0], opts.slice[1] + 1);
 if (opts.locate) {

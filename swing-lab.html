@@ -396,8 +396,13 @@ dialog .cta { min-height: 48px; font-size: 16px; }
 <script type="module">
 var __defProp = Object.defineProperty;
 var __getOwnPropNames = Object.getOwnPropertyNames;
-var __esm = (fn, res) => function __init() {
-  return fn && (res = (0, fn[__getOwnPropNames(fn)[0]])(fn = 0)), res;
+var __esm = (fn, res, err) => function __init() {
+  if (err) throw err[0];
+  try {
+    return fn && (res = (0, fn[__getOwnPropNames(fn)[0]])(fn = 0)), res;
+  } catch (e) {
+    throw err = [e], e;
+  }
 };
 var __export = (target, all) => {
   for (var name in all)
@@ -650,6 +655,24 @@ var init_pose = __esm({
     COMMON_FPS = [24, 25, 30, 48, 50, 60, 90, 100, 120, 240];
   }
 });
+
+// docs/js/example.js
+function unpack(d) {
+  const frames = d.lm.map((a, i) => {
+    const lm = new Float32Array(132), wl = new Float32Array(132), w = d.wl[i];
+    for (let k = 0; k < 33; k++) {
+      lm[k * 4] = a[k * 4] / 1e4;
+      lm[k * 4 + 1] = a[k * 4 + 1] / 1e4;
+      lm[k * 4 + 2] = a[k * 4 + 2] / 1e3;
+      lm[k * 4 + 3] = a[k * 4 + 3] / 100;
+      wl[k * 4] = w[k * 3] / 1e3;
+      wl[k * 4 + 1] = w[k * 3 + 1] / 1e3;
+      wl[k * 4 + 2] = w[k * 3 + 2] / 1e3;
+    }
+    return { t: d.t0 + i / d.rate, lm, wl };
+  });
+  return { frames, width: d.width, height: d.height };
+}
 
 // docs/js/coach.js
 var ORDER = { work: 2, watch: 1, good: 0, info: -1 };
@@ -2325,22 +2348,6 @@ function frameOfTime(t) {
   return lo + (t - T[lo]) / (T[hi] - T[lo] || 1);
 }
 var timeOfFrame = (f) => valueAt(S.P.t, f);
-function unpack(d) {
-  const frames = d.lm.map((a, i) => {
-    const lm = new Float32Array(132), wl = new Float32Array(132), w = d.wl[i];
-    for (let k = 0; k < 33; k++) {
-      lm[k * 4] = a[k * 4] / 1e4;
-      lm[k * 4 + 1] = a[k * 4 + 1] / 1e4;
-      lm[k * 4 + 2] = a[k * 4 + 2] / 1e3;
-      lm[k * 4 + 3] = a[k * 4 + 3] / 100;
-      wl[k * 4] = w[k * 3] / 1e3;
-      wl[k * 4 + 1] = w[k * 3 + 1] / 1e3;
-      wl[k * 4 + 2] = w[k * 3 + 2] / 1e3;
-    }
-    return { t: d.t0 + i / d.rate, lm, wl };
-  });
-  return { frames, width: d.width, height: d.height };
-}
 async function loadExample() {
   try {
     const inline = document.getElementById("exampleData");
