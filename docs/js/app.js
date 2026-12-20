@@ -135,7 +135,7 @@ async function loadExample() {
     const r = analyze(S.exampleRaw, { units: $('optUnits').value });
     if (!r.ok) return;
     // a small moving preview on the home screen, showing the example's main finding
-    const sw = r.swings[0], plan = prioritise(sw.findings, null, sw);
+    const sw = r.swings[0], plan = prioritise(sw.findings);
     const f = plan.first || sw.findings[0];
     S.demo = {
       P: r.P, sw, t: 0, focus: { id: f.show, status: f.status },
@@ -300,7 +300,7 @@ async function run(file) {
       S.pose ??= await import('./pose.js');
       const pose = S.pose;
       S.source = new pose.FrameSource(video, 720);
-      pick('view', 'auto'); $('optSlow').value = '1';
+      pick('view', 'auto'); $('optSlow').value = '1'; $('slowProblem').hidden = true;
 
       // Short clips need only one model. Reserve Lite for a long clip's initial scan.
       const forced = new URLSearchParams(location.search).get('model');
@@ -355,6 +355,7 @@ async function run(file) {
 }
 
 function openResult(r, tk) {
+  $('problem').hidden = true;
   S.raw = tk.raw; S.near = tk.near;
   tk.histId ??= `${Date.now()}-${S.current}`;
   S.histId = tk.histId;
@@ -394,8 +395,13 @@ function remeasure() {
   if (!S.raw || S.busy || S.mode !== 'report') return;
   const opts = S.kind === 'video' ? { ...readOpts(), near: S.near } : { units: $('optUnits').value };
   const r = analyze(S.raw, opts);
-  if (!r.ok) return;
-  present(r, { frame: S.f, focus: S.focus && S.focus.id });
+  $('slowProblem').hidden = r.ok;
+  if (!r.ok) {
+    $('optSlow').value = String(S.P.slow);
+    return;
+  }
+  const changedSpeed = S.P.slow !== r.P.slow;
+  present(r, changedSpeed ? null : { frame: S.f, focus: S.focus?.id });
   remember();
 }
 
@@ -407,18 +413,18 @@ const STAGE_TONE = { reference: '#f4f6f0', watch: '#ffd24a', work: '#ff7a59', in
 
 function present(r, keep) {
   S.P = r.P; S.sw = r.swings[0];
-  const sw = S.sw, rate = S.P.rate;
+  const sw = S.sw, rate = S.P.rate * S.P.slow;
   S.range = [
     Math.max(sw.idx.start, sw.idx.takeaway - Math.round(0.7 * rate)),
     Math.min(sw.idx.end, Math.max(sw.idx.finish, sw.idx.hold) + Math.round(0.5 * rate)),
   ];
-  S.plan = prioritise(sw.findings, S.miss, sw);
+  S.plan = prioritise(sw.findings, S.miss);
   $('video').style.display = S.kind === 'video' ? '' : 'none';
   $('linesBtn').hidden = S.kind !== 'video';
   enterReport();
   buildReport();
   S.lastW = 0; layoutStage();
-  const again = keep && sw.findings.find((f) => f.id === keep.focus && f.status !== 'info');
+  const again = keep && (!S.plan.first || S.plan.first.id === keep.focus) && sw.findings.find((f) => f.id === keep.focus && f.status !== 'info');
   if (again) { select(again, false); setFrame(keep.frame); }
   else if (S.plan.first) select(S.plan.first, true);
   else if (sw.m.graded) select(sw.findings.find(f => f.id === (sw.view === 'fo' ? 'sway' : 'earlyExt')), true);
@@ -466,13 +472,17 @@ function buildReport() {
     box.append(card(plan.first, true));
   } else {
     const unsure = !sw.m.graded || sw.shaky || sw.m.offSquare > 28;
+    const timing = !unsure && sw.m.tempo.unreal;
     const clean = el('article', 'finding first open');
     const h = el('h2', 'fhead');
-    const name = el('span', 'name', unsure ? 'Film again before changing your swing' : 'No clear change to make here');
+    const name = el('span', 'name', timing ? 'Check the playback speed'
+      : unsure ? 'Film again before changing your swing' : 'No clear change to make here');
     name.id = 'headline';
     h.append(el('span', 'chip info', MARK.info), el('span', 'when', 'This swing'), name);
     const body = el('div', 'fbody');
-    body.append(el('p', 'saw', unsure
+    body.append(el('p', 'saw', timing
+      ? 'The timing looks unusual. Tap Change and check the slow-motion setting. If playback changes speed, use a normal-speed clip.'
+      : unsure
       ? 'Keep the phone still and level at hand height. Include your setup, hands and feet all the way through the finish.'
       : 'Film a shot you strike well with the same club from the same spot. Compare your hip dot at the top and near impact. Keep what works for your contact.'));
     clean.append(h, body);
@@ -764,7 +774,7 @@ function init() {
       S.miss = S.miss === b.dataset.miss ? null : b.dataset.miss;
       savePrefs();
       if (!S.sw) return;
-      S.plan = prioritise(S.sw.findings, S.miss, S.sw);
+      S.plan = prioritise(S.sw.findings, S.miss);
       buildReport();
       if (S.plan.first) select(S.plan.first, true);
     });

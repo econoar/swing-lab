@@ -35,13 +35,20 @@ test('stationary golfer and empty track do not yield a swing', () => {
   assert.equal(analyze({ ...raw, frames: [] }).reason, 'lost');
 });
 
-test('a constant slow-motion factor rescales both times without changing the ratio', () => {
+test('constant slow motion preserves the swing in real time across playback rates', () => {
   const raw = example();
-  const { tempo } = analyze(raw).swings[0];
-  const adjusted = analyze(raw, { slowFactor: 4 }).swings[0].tempo;
-  assert.equal(adjusted.back, tempo.back / 4);
-  assert.equal(adjusted.down, tempo.down / 4);
-  assert.equal(adjusted.ratio, tempo.ratio);
+  const [original] = analyze(raw).swings;
+  for (const slowFactor of [2, 4, 8]) for (const rate of [24, 30, 60]) {
+    const frames = Array.from({ length: Math.floor(raw.frames.length * rate * slowFactor / 60) },
+      (_, i) => ({ ...raw.frames[Math.floor(i * 60 / rate / slowFactor)], t: i / rate }));
+    const result = analyze({ ...raw, frames }, { slowFactor });
+    assert.ok(result.ok, `${slowFactor}× at ${rate} fps`);
+    const [sw] = result.swings;
+    assert.ok(Math.abs(sw.tempo.back - original.tempo.back) < 0.04);
+    assert.ok(Math.abs(sw.tempo.down - original.tempo.down) < 0.02);
+    assert.ok(Math.abs(sw.m.hips.top - original.m.hips.top) < 0.3);
+    assert.equal(prioritise(sw.findings).first.id, 'sway');
+  }
 });
 
 test('a late start and a clip ending at the bottom cannot produce coaching', () => {
@@ -148,4 +155,14 @@ test('synthetic narrow profile needs a visible facing cue', () => {
   assert.ok(visible.m.graded);
   assert.equal(visible.dir, 1);
   assert.equal(visible.findings.find(f => f.id === 'level').status, 'info');
+});
+
+test('suspect playback speed withholds suggestions until it can be corrected', () => {
+  const raw = example();
+  for (const frame of raw.frames) frame.t *= 2;
+  const [uncertain] = analyze(raw).swings;
+  assert.equal(uncertain.m.tempo.unreal, 'slow');
+  assert.equal(prioritise(uncertain.findings).first, null);
+  const [corrected] = analyze(raw, { slowFactor: 2 }).swings;
+  assert.equal(prioritise(corrected.findings).first.id, 'sway');
 });

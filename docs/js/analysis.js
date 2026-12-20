@@ -70,7 +70,7 @@ function angleAt3(a, b, c) {
 // ---------- 1. tidy the raw track ----------
 
 // raw: { frames: [{t, lm, wl}], width, height }. lm/wl are 33×[x,y,z,vis].
-export function prepare(raw) {
+export function prepare(raw, slow = 1) {
   const { frames, width: W, height: H } = raw;
   const n = frames.length;
   const t = new Float64Array(n);
@@ -103,8 +103,9 @@ export function prepare(raw) {
     return a;
   };
 
-  const sBody = 0.04 * rate, sFast = 0.017 * rate;
-  const P = { n, t, rate, W, H, ok, trackedFrac: n ? tracked / n : 0, x: [], y: [], fx: [], fy: [], vis: [], wx: [], wy: [], wz: [] };
+  // Filter in swing time. P.t and P.rate stay in media time for frame selection.
+  const sBody = 0.04 * rate * slow, sFast = 0.017 * rate * slow;
+  const P = { n, t, rate, slow, W, H, ok, trackedFrac: n ? tracked / n : 0, x: [], y: [], fx: [], fy: [], vis: [], wx: [], wy: [], wz: [] };
   if (!tracked) return P;
   const hasWorld = frames.every((f, i) => !ok[i] || (f.wl?.length === 132 && f.wl.every(Number.isFinite)));
   for (let k = 0; k < 33; k++) {
@@ -149,7 +150,7 @@ function series(P) {
   const rx = new Float64Array(n), ry = new Float64Array(n), u = new Float64Array(n), speed = new Float64Array(n);
   for (let i = 0; i < n; i++) { rx[i] = (hx[i] - hipX[i]) / T; ry[i] = (hy[i] - hipY[i]) / T; u[i] = -ry[i]; }
   for (let i = 0; i < n; i++) {
-    const a = Math.max(0, i - 1), b = Math.min(n - 1, i + 1);
+    const a = Math.max(0, i - P.slow), b = Math.min(n - 1, i + P.slow);
     const dt = t[b] - t[a];
     speed[i] = dt > 0 ? Math.hypot(rx[b] - rx[a], ry[b] - ry[a]) / dt : 0;
   }
@@ -208,7 +209,7 @@ function refine(P, S, sw, lowBound, highBound) {
 
   // slow-motion clips stretch everything; k is roughly "how many times slower than real time"
   const roughDown = Math.max(t[lo] - t[top], 1 / rate);
-  const k = Math.max(1, roughDown / 0.4);
+  const k = Math.max(P.slow, roughDown / 0.4);
 
   // takeaway: walk back from the top to the last moment the hands were low and still
   let from = lowBound;
@@ -230,9 +231,9 @@ function refine(P, S, sw, lowBound, highBound) {
   if (!addressSeen) takeaway = from;
 
   // the still stretch just before takeaway is the address reference
-  let a1 = Math.max(lowBound, takeaway - Math.round(0.03 * rate));
+  let a1 = Math.max(lowBound, takeaway - Math.round(0.03 * rate * P.slow));
   let a0 = a1;
-  const span = Math.round(0.4 * rate);
+  const span = Math.round(0.4 * rate * P.slow);
   while (a0 > lowBound && a1 - a0 < span && speed[a0 - 1] < 2.5 * thr) a0--;
   const addrX = mean(rx, a0, a1), addrY = mean(ry, a0, a1);
 
@@ -258,7 +259,7 @@ function refine(P, S, sw, lowBound, highBound) {
   let vDown = 0;
   for (let i = top; i <= Math.min(highBound, impact + Math.round(0.2 * rate * k)); i++) vDown = Math.max(vDown, speed[i]);
   let finish = null;
-  for (let i = impact + Math.max(1, Math.round(0.2 * rate)); i < highBound; i++) {
+  for (let i = impact + Math.max(1, Math.round(0.2 * rate * P.slow)); i < highBound; i++) {
     if (speed[i] < 0.12 * vDown && u[i] > 0.5) { finish = i; break; }
   }
   return { a0, a1, takeaway, top, impact, exact, finish, through: B?.a, addressSeen, k };
@@ -422,7 +423,7 @@ function measure(raw, P, S, ph, lowBound, highBound, opts) {
   }
 
   // --- tempo ---
-  const slow = opts.slowFactor > 1 ? opts.slowFactor : 1;
+  const slow = P.slow;
   const back = (t[top] - t[takeaway]) / slow;
   const down = (ph.exact - t[top]) / slow;
   const ratio = down > 0 ? back / down : NaN;
@@ -544,7 +545,7 @@ export function locate(raw) {
 export function analyze(raw, opts = {}) {
   if (!(raw.width > 0 && raw.height > 0) || raw.frames.some(({ t }, i, frames) =>
     !Number.isFinite(t) || (i && t <= frames[i - 1].t))) return { ok: false, reason: 'format', tracked: 0 };
-  const P = prepare(raw);
+  const P = prepare(raw, [2, 4, 8].includes(opts.slowFactor) ? opts.slowFactor : 1);
   if (P.n < 8 || P.trackedFrac < 0.5) return { ok: false, reason: 'lost', tracked: P.trackedFrac, P };
   const S = series(P);
   const sws = findSwings(P, S);

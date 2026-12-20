@@ -21,10 +21,10 @@ for (const sw of r.swings) {
   const P = r.P;
   console.log(`--- ${file.split('/').pop()}  rate ${P.rate.toFixed(1)}  view ${sw.view} (yaw ${sw.yaw.toFixed(0)}°, width ${sw.widthRatio.toFixed(2)})  hand ${sw.hand}  dir ${sw.dir}  bodyPx ${sw.bodyPx.toFixed(0)} of ${P.H}  drift ${sw.drift.toFixed(2)}%${sw.shaky ? ' SHAKY' : ''}`);
   console.log(`    frames: setup ${sw.idx.a0}-${sw.idx.a1}  takeaway ${sw.idx.takeaway}  top ${sw.idx.top}  impact ${sw.idx.impact}  finish ${sw.idx.finish}  hold ${sw.idx.hold}  | tempo ${sw.tempo.ratio.toFixed(2)} (${sw.tempo.back.toFixed(2)}/${sw.tempo.down.toFixed(2)})`);
-  const plan = prioritise(sw.findings, opts.miss, sw);
+  const plan = prioritise(sw.findings, opts.miss);
   const tag = (f) => (f === plan.first ? 'FIRST' : f.status).padEnd(5);
   for (const f of sw.findings) console.log(`    [${tag(f)}] ${f.name.padEnd(44)} ${f.rows.map((x) => x.value).join(' | ')}${f.tie ? '  (tied)' : ''}`);
-  if (plan.first) console.log(`    why first: ${plan.reason}`);
+  if (plan.reason) console.log(`    why first: ${plan.reason}`);
   if (plan.missNote) console.log(`    miss: ${plan.missNote}`);
   for (const n of sw.notes) console.log('    note:', n);
   if (opts.detail) for (const f of sw.findings) console.log('\n' + [f.name, f.saw, f.cost, f.why, f.home && `HOME ${f.home.name}: ${f.home.how}`, f.range && `RANGE ${f.range.name}: ${f.range.how}`, f.done, f.tie].filter(Boolean).join('\n  '));

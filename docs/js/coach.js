@@ -10,7 +10,7 @@ const deg = (v) => `${Math.round(v)}°`;
 export function diagnose(m, U, w) {
   const findings = [];
   const fo = m.view === 'fo';
-  const reliable = m.graded && !m.shaky && m.offSquare <= 28;
+  const reliable = m.graded && !m.tempo.unreal && !m.shaky && m.offSquare <= 28;
   const add = (id, topic, show, at, order, rows, saw, prompt) => {
     const base = { id, topic, show, at, order, when: id === 'tempo' ? 'The whole swing' : when[at], misses: [] };
     if (!m.graded || !rows) {

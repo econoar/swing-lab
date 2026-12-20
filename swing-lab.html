@@ -376,6 +376,7 @@ dialog .cta { min-height: 48px; font-size: 16px; }
         <option value="4">Yes, 4× slower</option>
         <option value="8">Yes, 8× slower</option>
       </select>
+      <p class="fine" role="alert" id="slowProblem" hidden>I could not find the swing at that speed. I kept the previous setting.</p>
       <p class="fine" id="slowHelp">Leave high frame rate video at normal speed if it plays in real time. If the speed changes, ignore the timing.</p>
     </div>
     <div>
@@ -750,7 +751,7 @@ var deg = (v) => `${Math.round(v)}\xB0`;
 function diagnose(m, U, w) {
   const findings = [];
   const fo = m.view === "fo";
-  const reliable = m.graded && !m.shaky && m.offSquare <= 28;
+  const reliable = m.graded && !m.tempo.unreal && !m.shaky && m.offSquare <= 28;
   const add = (id, topic, show, at, order, rows, saw, prompt) => {
     const base = { id, topic, show, at, order, when: id === "tempo" ? "The whole swing" : when[at], misses: [] };
     if (!m.graded || !rows) {
@@ -1027,7 +1028,7 @@ function angleAt3(a, b, c) {
   if (!d) return NaN;
   return Math.acos(clamp((u[0] * v[0] + u[1] * v[1] + u[2] * v[2]) / d, -1, 1)) * R2D;
 }
-function prepare(raw) {
+function prepare(raw, slow = 1) {
   const { frames, width: W, height: H } = raw;
   const n = frames.length;
   const t = new Float64Array(n);
@@ -1065,8 +1066,8 @@ function prepare(raw) {
     }
     return a;
   };
-  const sBody = 0.04 * rate, sFast = 0.017 * rate;
-  const P = { n, t, rate, W, H, ok, trackedFrac: n ? tracked / n : 0, x: [], y: [], fx: [], fy: [], vis: [], wx: [], wy: [], wz: [] };
+  const sBody = 0.04 * rate * slow, sFast = 0.017 * rate * slow;
+  const P = { n, t, rate, slow, W, H, ok, trackedFrac: n ? tracked / n : 0, x: [], y: [], fx: [], fy: [], vis: [], wx: [], wy: [], wz: [] };
   if (!tracked) return P;
   const hasWorld = frames.every((f, i) => !ok[i] || f.wl?.length === 132 && f.wl.every(Number.isFinite));
   for (let k = 0; k < 33; k++) {
@@ -1119,7 +1120,7 @@ function series(P) {
     u[i] = -ry[i];
   }
   for (let i = 0; i < n; i++) {
-    const a = Math.max(0, i - 1), b = Math.min(n - 1, i + 1);
+    const a = Math.max(0, i - P.slow), b = Math.min(n - 1, i + P.slow);
     const dt = t[b] - t[a];
     speed[i] = dt > 0 ? Math.hypot(rx[b] - rx[a], ry[b] - ry[a]) / dt : 0;
   }
@@ -1170,7 +1171,7 @@ function refine(P, S2, sw, lowBound, highBound) {
   let top = A.pk;
   for (let i = A.a; i <= A.b; i++) if (u[i] >= u[A.pk] - 0.18 && speed[i] < speed[top]) top = i;
   const roughDown = Math.max(t[lo] - t[top], 1 / rate);
-  const k = Math.max(1, roughDown / 0.4);
+  const k = Math.max(P.slow, roughDown / 0.4);
   let from = lowBound;
   for (let i = top; i >= lowBound; i--) if (t[top] - t[i] > 3 * k) {
     from = i;
@@ -1192,9 +1193,9 @@ function refine(P, S2, sw, lowBound, highBound) {
   }
   const addressSeen = takeaway >= 0;
   if (!addressSeen) takeaway = from;
-  let a1 = Math.max(lowBound, takeaway - Math.round(0.03 * rate));
+  let a1 = Math.max(lowBound, takeaway - Math.round(0.03 * rate * P.slow));
   let a0 = a1;
-  const span = Math.round(0.4 * rate);
+  const span = Math.round(0.4 * rate * P.slow);
   while (a0 > lowBound && a1 - a0 < span && speed[a0 - 1] < 2.5 * thr) a0--;
   const addrX = mean(rx, a0, a1), addrY = mean(ry, a0, a1);
   const end = B ? B.a : highBound;
@@ -1222,7 +1223,7 @@ function refine(P, S2, sw, lowBound, highBound) {
   let vDown = 0;
   for (let i = top; i <= Math.min(highBound, impact + Math.round(0.2 * rate * k)); i++) vDown = Math.max(vDown, speed[i]);
   let finish2 = null;
-  for (let i = impact + Math.max(1, Math.round(0.2 * rate)); i < highBound; i++) {
+  for (let i = impact + Math.max(1, Math.round(0.2 * rate * P.slow)); i < highBound; i++) {
     if (speed[i] < 0.12 * vDown && u[i] > 0.5) {
       finish2 = i;
       break;
@@ -1368,7 +1369,7 @@ function measure(raw, P, S2, ph, lowBound, highBound, opts) {
     kneeTrail[i] = knee(trail, i);
     armLead[i] = P.hasWorld ? Math.max(e2(lead, i), e3(lead, i)) : e2(lead, i);
   }
-  const slow = opts.slowFactor > 1 ? opts.slowFactor : 1;
+  const slow = P.slow;
   const back = (t[top] - t[takeaway]) / slow;
   const down = (ph.exact - t[top]) / slow;
   const ratio = down > 0 ? back / down : NaN;
@@ -1498,7 +1499,7 @@ function locate(raw) {
 }
 function analyze(raw, opts = {}) {
   if (!(raw.width > 0 && raw.height > 0) || raw.frames.some(({ t }, i, frames) => !Number.isFinite(t) || i && t <= frames[i - 1].t)) return { ok: false, reason: "format", tracked: 0 };
-  const P = prepare(raw);
+  const P = prepare(raw, [2, 4, 8].includes(opts.slowFactor) ? opts.slowFactor : 1);
   if (P.n < 8 || P.trackedFrac < 0.5) return { ok: false, reason: "lost", tracked: P.trackedFrac, P };
   const S2 = series(P);
   const sws = findSwings(P, S2);
@@ -2110,7 +2111,7 @@ async function loadExample() {
     S.exampleRaw = unpack(data);
     const r = analyze(S.exampleRaw, { units: $("optUnits").value });
     if (!r.ok) return;
-    const sw = r.swings[0], plan = prioritise(sw.findings, null, sw);
+    const sw = r.swings[0], plan = prioritise(sw.findings);
     const f = plan.first || sw.findings[0];
     S.demo = {
       P: r.P,
@@ -2296,6 +2297,7 @@ async function run(file) {
       S.source = new pose.FrameSource(video, 720);
       pick("view", "auto");
       $("optSlow").value = "1";
+      $("slowProblem").hidden = true;
       const forced = new URLSearchParams(location.search).get("model");
       S.fine = Object.hasOwn(pose.MODELS, forced) ? forced : "full";
       const scan = dur > 8.5;
@@ -2347,6 +2349,7 @@ async function run(file) {
   return S.running;
 }
 function openResult(r, tk) {
+  $("problem").hidden = true;
   S.raw = tk.raw;
   S.near = tk.near;
   tk.histId ??= `${Date.now()}-${S.current}`;
@@ -2384,8 +2387,13 @@ function remeasure() {
   if (!S.raw || S.busy || S.mode !== "report") return;
   const opts = S.kind === "video" ? { ...readOpts(), near: S.near } : { units: $("optUnits").value };
   const r = analyze(S.raw, opts);
-  if (!r.ok) return;
-  present(r, { frame: S.f, focus: S.focus && S.focus.id });
+  $("slowProblem").hidden = r.ok;
+  if (!r.ok) {
+    $("optSlow").value = String(S.P.slow);
+    return;
+  }
+  const changedSpeed = S.P.slow !== r.P.slow;
+  present(r, changedSpeed ? null : { frame: S.f, focus: S.focus?.id });
   remember();
 }
 var MARK = { reference: "\xB7", watch: "!", work: "\u2715", info: "\u2013" };
@@ -2394,19 +2402,19 @@ var STAGE_TONE = { reference: "#f4f6f0", watch: "#ffd24a", work: "#ff7a59", info
 function present(r, keep) {
   S.P = r.P;
   S.sw = r.swings[0];
-  const sw = S.sw, rate = S.P.rate;
+  const sw = S.sw, rate = S.P.rate * S.P.slow;
   S.range = [
     Math.max(sw.idx.start, sw.idx.takeaway - Math.round(0.7 * rate)),
     Math.min(sw.idx.end, Math.max(sw.idx.finish, sw.idx.hold) + Math.round(0.5 * rate))
   ];
-  S.plan = prioritise(sw.findings, S.miss, sw);
+  S.plan = prioritise(sw.findings, S.miss);
   $("video").style.display = S.kind === "video" ? "" : "none";
   $("linesBtn").hidden = S.kind !== "video";
   enterReport();
   buildReport();
   S.lastW = 0;
   layoutStage();
-  const again = keep && sw.findings.find((f) => f.id === keep.focus && f.status !== "info");
+  const again = keep && (!S.plan.first || S.plan.first.id === keep.focus) && sw.findings.find((f) => f.id === keep.focus && f.status !== "info");
   if (again) {
     select(again, false);
     setFrame(keep.frame);
@@ -2455,13 +2463,14 @@ function buildReport() {
     box.append(card(plan.first, true));
   } else {
     const unsure = !sw.m.graded || sw.shaky || sw.m.offSquare > 28;
+    const timing = !unsure && sw.m.tempo.unreal;
     const clean = el("article", "finding first open");
     const h = el("h2", "fhead");
-    const name = el("span", "name", unsure ? "Film again before changing your swing" : "No clear change to make here");
+    const name = el("span", "name", timing ? "Check the playback speed" : unsure ? "Film again before changing your swing" : "No clear change to make here");
     name.id = "headline";
     h.append(el("span", "chip info", MARK.info), el("span", "when", "This swing"), name);
     const body = el("div", "fbody");
-    body.append(el("p", "saw", unsure ? "Keep the phone still and level at hand height. Include your setup, hands and feet all the way through the finish." : "Film a shot you strike well with the same club from the same spot. Compare your hip dot at the top and near impact. Keep what works for your contact."));
+    body.append(el("p", "saw", timing ? "The timing looks unusual. Tap Change and check the slow-motion setting. If playback changes speed, use a normal-speed clip." : unsure ? "Keep the phone still and level at hand height. Include your setup, hands and feet all the way through the finish." : "Film a shot you strike well with the same club from the same spot. Compare your hip dot at the top and near impact. Keep what works for your contact."));
     clean.append(h, body);
     box.append(clean);
   }
@@ -2785,7 +2794,7 @@ function init() {
       S.miss = S.miss === b.dataset.miss ? null : b.dataset.miss;
       savePrefs();
       if (!S.sw) return;
-      S.plan = prioritise(S.sw.findings, S.miss, S.sw);
+      S.plan = prioritise(S.sw.findings, S.miss);
       buildReport();
       if (S.plan.first) select(S.plan.first, true);
     });
