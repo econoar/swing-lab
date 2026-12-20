@@ -426,13 +426,16 @@ function measure(P, S, ph, lowBound, highBound, opts) {
   // --- distances in words: inches or centimetres, from the golfer's height (5 ft 9 in if not given) ---
   const hCm = opts.heightCm > 0 ? opts.heightCm : 175;
   const metric = opts.units === 'cm';
-  const half = (x) => { const r = Math.round(x * 2) / 2; return Number.isInteger(r) ? String(r) : r.toFixed(1); };
+  const inches = p => p * hCm / 254;
   const units = {
     assumed: !(opts.heightCm > 0),
+    inches,
+    roundedInches: p => Math.round(inches(p) * 2) / 2,
+    mark: n => metric ? `${(n * 2.54).toFixed(1)} cm` : `${n} in`,
     tiny: (p) => (metric ? Math.abs(p) * hCm / 100 < 1 : Math.abs(p) * hCm / 254 < 0.4),
     dist: (p) => {
       const cm = Math.abs(p) * hCm / 100;
-      return metric ? `${Math.max(1, Math.round(cm))} cm` : `${half(Math.max(0.5, cm / 2.54))} in`;
+      return metric ? `${Math.max(1, Math.round(cm))} cm` : `${Math.max(0.5, Math.round(cm / 2.54 * 2) / 2)} in`;
     },
   };
   const say = hand === 'R'
@@ -455,21 +458,29 @@ function measure(P, S, ph, lowBound, highBound, opts) {
     ? { hips: pct((S.hipX[end] - P.x[lead.ank][end]) * dir) } : null;
 
   const leadLegSeen = Math.min(at(P.vis[lead.knee]), at(P.vis[lead.ank])) > 0.7;
-  const downFrames = Math.max(1, Math.round(down / frameSec));
+  const seenAt = (i, ...keys) => keys.every(k => P.vis[k][i] > 0.5 &&
+    P.fx[k][i] >= 0 && P.fx[k][i] <= P.W && P.fy[k][i] >= 0 && P.fy[k][i] <= P.H);
+  const setupSeen = (...keys) => seenAt(a0, ...keys) && seenAt(a1, ...keys);
+  const awayFromAnkle = k => ((P.x[k][top] - P.x[trail.ank][top]) - (px(k) - px(trail.ank))) * dir < 0;
+  const trailMoved = setupSeen(trail.knee, trail.ank) && seenAt(top, trail.knee, trail.ank) &&
+    awayFromAnkle(trail.hip) && awayFromAnkle(trail.knee);
   const m = {
     view, graded: !wild && !unclearView && !unclearDirection,
     ungraded: wild ? 'moving' : unclearView || unclearDirection ? 'unclear' : null,
-    shaky, offSquare: square,
+    shaky, drift, offSquare: square,
     tempo: {
       back, down, ratio,
       unreal: down > 0.45 ? 'slow' : down < 0.12 ? 'fast' : null, // a real downswing takes about a quarter of a second
-      fuzzy: downFrames <= 6 ? '0.5' : downFrames <= 10 ? '0.3' : '',
     },
-    head: { upTop: kT.headUp, upImpact: kI.headUp, sideTop: kT.headSide, sideImpact: kI.headSide },
-    hips: { top: kT.pelvis, impact: kI.pelvis },
+    head: { seen: setupSeen(7, 8) && seenAt(impact, 7, 8), upTop: kT.headUp, upImpact: kI.headUp, sideTop: kT.headSide, sideImpact: kI.headSide },
+    hips: { trailMoved, top: kT.pelvis, impact: kI.pelvis },
     spine: { address: kA.spine, top: kT.spine, impact: kI.spine },
-    knee: { trail0: kA.kneeTrail, lead0: kA.kneeLead, trailTop: kT.kneeTrail, leadSeen: leadLegSeen },
-    stance: Math.abs(px(27) - px(28)) / (Math.abs(px(11) - px(12)) || 1),
+    knee: {
+      trail0: setupSeen(trail.knee, trail.ank) ? kA.kneeTrail : NaN,
+      lead0: kA.kneeLead, leadSeen: leadLegSeen,
+      trailTop: seenAt(top, trail.knee, trail.ank) ? kT.kneeTrail : NaN,
+    },
+    stance: setupSeen(27, 28, 11, 12) ? Math.abs(px(27) - px(28)) / Math.abs(px(11) - px(12)) : NaN,
     finish: fin,
   };
 

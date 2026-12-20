@@ -15,7 +15,7 @@ const INK = {
   bone: 'rgba(244,246,240,0.92)', shade: 'rgba(6,10,8,0.5)', ref: 'rgba(244,246,240,0.85)',
   back: '#77bdff', down: '#ff8552',
 };
-const STATUS = { good: '#63e09b', watch: '#ffd24a', work: '#ff7a59', info: '#f4f6f0' };
+const STATUS = { reference: '#f4f6f0', watch: '#ffd24a', work: '#ff7a59', info: '#f4f6f0' };
 
 const lerp = (a, b, w) => a + (b - a) * w;
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -232,7 +232,7 @@ function finish(E) {
   const [ax, ay] = T(p.x[trail.ank], p.y[trail.ank]);
   ctx.beginPath(); ctx.arc(ax, ay, lw * 1.9, 0, Math.PI * 2); ctx.fill();
   const v = ((0.5 * (p.x[23] + p.x[24]) - p.x[lead.ank]) * sw.dir / sw.bodyPx) * 100;
-  return v > -1.5 ? `Hips over your ${sw.say.lead} foot` : `Hips ${E.units.dist(v)} short of your ${sw.say.lead} foot`;
+  return E.units.tiny(v) ? `Hips over your ${sw.say.lead} ankle` : `Hips ${E.units.dist(v)} ${v > 0 ? 'past' : 'short of'} your ${sw.say.lead} ankle`;
 }
 
 function handPath(E) {

@@ -1,10 +1,9 @@
 # Swing lab
 
 Pick a phone video of a golf swing and find the one thing to fix. Swing lab tracks your body, finds
-setup, the top of the backswing, impact and the finish, and checks what a coach checks from that
-camera angle (posture, head, hips, weight shift, balance, tempo). It names one fault to start with,
-shows it on your own video, says what it costs you and why it happens, and gives you a drill for
-home, a drill for the range and the number to hit when you film again. Everything runs in the
+setup, the top, an estimate of impact from the hands, and the finish when visible. If a movement stands
+out it shows one thing to check first on your own video, a possible cause and cost, a drill for
+home and the range and a comparison for your next swing. Everything runs in the
 browser; the video never leaves the device.
 
 ## Run it
@@ -38,7 +37,32 @@ connection.
 
 ## Where the numbers come from
 
-The pass marks in `coach.js` are set from published tour averages (Sportsbox AI, GOLFTEC), TPI's
-swing characteristics, Tour Tempo and swing-timing studies, widened for what one phone camera can
-resolve. Drills are ones taught by TPI, HackMotion and GOLF Top 100 teachers. The app tracks the
-body, not the club or ball, so grip, club face and swing path are outside what it can judge.
+The app compares the projected midpoint of the hips with its position at setup. It converts
+pixels using estimated body size and the golfer's height (175 cm if unset). These are rough 2D
+comparisons with published 3D checkpoints. They can suggest a drill to try, never a diagnosis
+of a particular miss. Check the overlay against the video and judge the drill by contact.
+
+- Face on at the top, the furthest trailing edge of four [Sportsbox tour ranges reported by
+  MyGolfSpy](https://mygolfspy.com/news-opinion/dont-sway-off-the-ball-myth-or-fact-heres-what-tour-players-do/)
+  is 1.8 inches away from the target. These are group means ± one standard deviation.
+  [TPI shows why the hip centre alone can mislead](https://www.mytpi.com/articles/swing/why-pelvis-movement-on-3d-doesnt-always-indicate-sway).
+  Also look for the trail hip and knee moving away relative to the ankle.
+- Face on near impact, [Sportsbox](https://help.sportsbox.ai/adam-scotts-smooth-swing-achieving-tempo-power)
+  suggests about 3 to 6 inches toward the target from setup. Individual needs vary.
+- Down the line, [Onform](https://onform.com/blog/fixing-your-slice-with-3d-video-analysis/)
+  uses more than 2 inches toward the ball from setup to impact as a check.
+  [Sportsbox](https://www.sportsbox.ai/support/article/what-is-early-extension) uses individual ranges.
+
+Comparisons are withheld when shared foot movement or rounding could account for the
+difference. Camera movement, speed changes and tracking errors can still go undetected.
+Posture, head, knee, stance, finish and hand timing are ungraded. For example,
+[club timing studies](https://www.tourtempoforce.com/wp-content/uploads/2020/07/Towards_a_Biomechanical_Understanding_of_Tempo_in_the_Golf_Swing.pdf)
+do not validate a cut-off for wrist timing. Foot pressure, club path, face and ball are unobserved.
+
+Practice ideas adapt [GOLF's wall rehearsal](https://golf.com/instruction/5-golf-swing-death-moves-killing-game/),
+[Alison Curdt's chair drill](https://golf.com/instruction/drill-skills-how-a-chair-can-fix-the-problem-plaguing-70-percent-of-amateur-golfers/)
+and [HackMotion's step and balance drills](https://hackmotion.com/best-golf-swing-tempo-drills/).
+These are experiments. No drill is guaranteed to fix a shot.
+
+Run the local regression checks with `node --test dev/*.test.mjs`. The example is a
+repeatability check for the algorithm, not a labelled ground truth for swing mechanics.

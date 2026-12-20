@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Swing lab: find the one thing to fix in your golf swing</title>
-<meta name="description" content="Pick a phone video of your golf swing. Swing lab tracks your body on your own device, shows your biggest fault on your video, and gives you a drill to fix it.">
+<meta name="description" content="Pick a phone video of your golf swing. Swing lab tracks your body on your own device, shows what to check on your video, and gives you a drill to fix it.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@700;800;900&family=Chivo:wght@400;500;700&family=Chivo+Mono:wght@500;600&display=swap" rel="stylesheet">
@@ -143,7 +143,7 @@ main { max-width: 1180px; margin: 0 auto; }
 .chip.good { background: var(--good-bg); color: var(--good); }
 .chip.watch { background: var(--watch-bg); color: var(--watch); }
 .chip.work { background: var(--work-bg); color: var(--work); }
-.chip.info { background: var(--rule); color: var(--muted); }
+.chip.reference, .chip.info { background: var(--rule); color: var(--muted); }
 .fhead .when { font: 800 12px/1.2 var(--display); letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); }
 .fhead .name { grid-column: 2; font-weight: 700; font-size: 16.5px; line-height: 1.25; }
 .fhead .chev { grid-row: 1 / span 2; grid-column: 3; width: 10px; height: 10px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(45deg); margin: 0 6px 4px; transition: transform 0.15s; }
@@ -160,10 +160,6 @@ main { max-width: 1180px; margin: 0 auto; }
 .rows li { display: grid; gap: 1px; }
 .rows li > span:first-child { color: var(--muted); font-size: 13.5px; }
 .rows b { font: 600 15.5px/1.35 var(--mono); }
-.rows .want { color: var(--muted); font-size: 13px; }
-.meter { position: relative; height: 8px; border-radius: 4px; background: var(--rule); margin: 5px 0 3px; }
-.meter i { position: absolute; top: 0; bottom: 0; left: var(--lo); width: calc(var(--hi) - var(--lo)); background: var(--good); opacity: 0.45; border-radius: 4px; }
-.meter u { position: absolute; top: -4px; left: var(--v); width: 4px; height: 16px; margin-left: -2px; border-radius: 2px; background: var(--tone); }
 .explain { margin-top: 14px; display: grid; gap: 10px; }
 .explain dt { font: 800 13px/1.2 var(--display); letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); }
 .explain dd { font-size: 15px; margin-top: 2px; text-wrap: pretty; }
@@ -175,7 +171,7 @@ main { max-width: 1180px; margin: 0 auto; }
 .fix li b { display: block; }
 .past { margin-top: 12px; font-size: 13.5px; color: var(--muted); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .past i { width: 14px; height: 14px; border-radius: 4px; display: inline-block; }
-.past i.good { background: var(--good); } .past i.watch { background: var(--watch); } .past i.work { background: var(--work); } .past i.info { background: var(--rule); }
+.past i.reference { background: var(--rule); } .past i.watch { background: var(--watch); } .past i.work { background: var(--work); } .past i.info { background: var(--rule); }
 .keep { font-size: 15px; color: var(--muted); margin-top: 6px; }
 
 #cantSee { margin-top: 26px; padding: 14px 16px; border-radius: 12px; border: 1px dashed var(--rule); font-size: 15px; }
@@ -240,7 +236,7 @@ dialog .cta { min-height: 48px; font-size: 16px; }
     <div class="hero">
       <div>
         <h1>Find the <em>one thing</em> to fix in your golf swing</h1>
-        <p class="lede">Pick a video of one swing. Swing lab tracks your body, shows you your biggest fault on your own video, and gives you a drill to fix it.</p>
+        <p class="lede">Pick a video of one swing. Swing lab tracks your body, shows you where to look on your own video, and gives you a drill to fix it.</p>
         <div class="go">
           <label class="cta">Choose a swing video<input class="sr" id="file" type="file" accept="video/*"></label>
           <button class="link" id="exampleBtn" type="button">See an example first</button>
@@ -256,8 +252,8 @@ dialog .cta { min-height: 48px; font-size: 16px; }
 
     <ol class="steps3">
       <li><b>1. It finds your swing</b><span>Setup, top of the backswing, impact and finish are picked out automatically, even from a longer clip.</span></li>
-      <li><b>2. It checks what coaches check</b><span>Posture, head, hips, weight shift, balance and tempo, each against what good players do.</span></li>
-      <li><b>3. It tells you what to do</b><span>One fix to start with, why it costs you shots, and a drill for home and for the range.</span></li>
+      <li><b>2. It checks what coaches check</b><span>Compare your hips with setup and see how your posture, head and hands move.</span></li>
+      <li><b>3. It tells you what to do</b><span>If a move stands out, try one drill at home and one at the range, then film again.</span></li>
     </ol>
 
     <div class="film">
@@ -265,7 +261,7 @@ dialog .cta { min-height: 48px; font-size: 16px; }
         <h2>Film it so it can be measured</h2>
         <ul>
           <li>Prop the phone up at about hand height, 8 to 10 feet away. Keep it still.</li>
-          <li><b>Face on:</b> square to your chest. Best for sway, weight shift and balance.</li>
+          <li><b>Face on:</b> square to your chest. Best for seeing your hips move toward or away from the target.</li>
           <li><b>Down the line:</b> behind you, looking at the target, in line with your hands. Best for posture and standing up.</li>
           <li>Get your whole body in, feet included, with room above your head.</li>
           <li>Start recording a couple of seconds before you swing. Normal speed works best.</li>
@@ -348,7 +344,7 @@ dialog .cta { min-height: 48px; font-size: 16px; }
         <label class="ghost" style="display:inline-flex;align-items:center;cursor:pointer">Check another swing<input class="sr" id="file3" type="file" accept="video/*"></label>
       </div>
       <textarea id="copyBox" readonly hidden aria-label="Summary to copy"></textarea>
-      <p class="fine">Measured from one phone camera, so treat distances as good to about an inch and angles to a few degrees. It tracks your body, not the club or the ball: grip, club face and swing path are things a coach still needs to see. Body tracking by MediaPipe Pose Landmarker; the tracker downloads from jsDelivr and Google the first time you use it.</p>
+      <p class="fine">These are estimates from one camera. Impact is inferred from your hands. Swing lab cannot see club path, ball position or foot pressure. Body tracking by MediaPipe Pose Landmarker.</p>
     </div>
   </section>
 </main>
@@ -382,7 +378,7 @@ dialog .cta { min-height: 48px; font-size: 16px; }
       </select>
     </div>
     <div>
-      <label class="lab" for="optHeight">Your height, for exact distances</label>
+      <label class="lab" for="optHeight">Your height, for estimated distances</label>
       <div class="row2">
         <select id="optHeight"></select>
         <select id="optUnits" aria-label="Units"><option value="in">inches</option><option value="cm">cm</option></select>

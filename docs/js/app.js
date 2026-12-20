@@ -327,7 +327,7 @@ async function run(file) {
 
 function openResult(r, tk) {
   S.raw = tk.raw; S.near = tk.near;
-  S.histId = `${Date.now()}-${S.current}`;
+  S.histId = tk.histId ??= `${Date.now()}-${S.current}`;
   present(r);
   remember();
 }
@@ -370,10 +370,9 @@ function remeasure() {
 
 // ---------- showing a report ----------
 
-const MARK = { good: '✓', watch: '!', work: '✕', info: '–' };
-const WORD = { good: 'Good', watch: 'Borderline', work: 'Needs work', info: 'Not measured' };
-const TONE = { good: 'var(--good)', watch: 'var(--watch)', work: 'var(--work)', info: 'var(--muted)' };
-const STAGE_TONE = { good: '#63e09b', watch: '#ffd24a', work: '#ff7a59', info: '#f4f6f0' };
+const MARK = { reference: '·', watch: '!', work: '✕', info: '–' };
+const WORD = { reference: 'For comparison', watch: 'Worth checking', work: 'Needs work', info: 'Not measured' };
+const STAGE_TONE = { reference: '#f4f6f0', watch: '#ffd24a', work: '#ff7a59', info: '#f4f6f0' };
 
 function present(r, keep) {
   S.P = r.P; S.sw = r.swings[0];
@@ -420,8 +419,8 @@ function buildReport() {
   const count = (s) => sw.findings.filter((f) => f.status === s).length;
   const parts = [];
   if (count('work')) parts.push(`${count('work')} to fix`);
-  if (count('watch')) parts.push(`${count('watch')} borderline`);
-  if (count('good')) parts.push(`${count('good')} good`);
+  if (count('watch')) parts.push(`${count('watch')} worth checking`);
+  if (count('reference')) parts.push(`${count('reference')} for comparison`);
   if (count('info')) parts.push(`${count('info')} not measured`);
   const tally = $('tally');
   tally.textContent = '';
@@ -435,46 +434,31 @@ function buildReport() {
   box.textContent = ''; $('findings').textContent = '';
   const group = (title) => box.append(el('h2', 'eyebrow group', title));
   if (plan.first) {
-    group(plan.first.status === 'work' ? 'Fix this first' : 'Nothing major. Start with this');
+    group(plan.first.status === 'work' ? 'Fix this first' : 'Check this first');
     box.append(card(plan.first, true));
   } else {
-    // nothing flagged: either the swing is sound from here, or too little of it could be measured to say
-    const blind = plan.info.length > plan.good.length;
+    const unsure = !sw.m.graded || sw.shaky || sw.m.offSquare > 28;
     const clean = el('article', 'finding first open');
     const h = el('h2', 'fhead');
-    const name = el('span', 'name', blind ? 'This video could not be measured properly' : 'Nothing to fix from this angle');
+    const name = el('span', 'name', unsure ? 'Film again before changing your swing' : 'No clear change to make here');
     name.id = 'headline';
-    h.append(el('span', `chip ${blind ? 'info' : 'good'}`, blind ? MARK.info : MARK.good), el('span', 'when', 'This swing'), name);
+    h.append(el('span', 'chip info', MARK.info), el('span', 'when', 'This swing'), name);
     const body = el('div', 'fbody');
-    if (blind) {
-      body.append(el('p', 'saw', `${sw.notes[sw.notes.length - 1] || 'Too little of the swing could be measured.'} The filming tips on the first page show what works best.`));
-    } else {
-      const near = plan.closest ? ` The closest to borderline is ${plan.closest.topic.toLowerCase()}, at ${plan.closest.rows[0].value}.` : '';
-      body.append(el('p', 'saw', `Everything measured here is where good players have it.${near} Tap any check below to see it on your video.`));
-      body.append(el('p', 'tie', sw.view === 'fo' ? 'Next: film a swing down the line (from behind) to check your posture and hips.' : 'Next: film a swing face on (from the front) to check your weight shift and balance.'));
-    }
+    body.append(el('p', 'saw', unsure
+      ? 'Keep the phone still and level at hand height. Include your setup, hands and feet all the way through the finish.'
+      : 'Film a shot you strike well with the same club from the same spot. Compare your hip dot at the top and near impact. Keep what works for your contact.'));
     clean.append(h, body);
     box.append(clean);
   }
   box = $('findings');
   if (plan.rest.length) { group('Then, one at a time'); for (const f of plan.rest) box.append(card(f, false)); }
-  if (plan.good.length) { group('What you do well'); for (const f of plan.good) box.append(card(f, false)); }
+  if (plan.reference.length) { group('For comparison · ungraded'); for (const f of plan.reference) box.append(card(f, false)); }
   if (plan.info.length) { group('Not measured'); for (const f of plan.info) box.append(card(f, false)); }
 
   const cs = $('cantSee');
   cs.textContent = '';
   cs.append(el('b', null, CANT_SEE[sw.view][0]), CANT_SEE[sw.view][1]);
   $('copyBox').hidden = true;
-}
-
-function meter(g, tone) {
-  const pos = (x) => `${clamp(((x - g.min) / (g.max - g.min)) * 100, 0, 100).toFixed(1)}%`;
-  const m = el('span', 'meter');
-  m.style.setProperty('--lo', pos(g.lo)); m.style.setProperty('--hi', pos(g.hi)); m.style.setProperty('--v', pos(g.v));
-  m.style.setProperty('--tone', g.v >= g.lo && g.v <= g.hi ? TONE.good : tone);
-  m.setAttribute('aria-hidden', 'true');
-  m.append(el('i'), el('u'));
-  return m;
 }
 
 const lowerFirst = (s) => s.charAt(0).toLowerCase() + s.slice(1);
@@ -498,16 +482,11 @@ function card(f, first) {
   const body = el('div', 'fbody');
   body.append(el('p', 'saw', f.aka && flagged ? `${f.saw} Coaches call this ${f.aka}.` : f.saw));
   if (first && S.plan.reason) body.append(el('p', 'tie', S.plan.reason));
-  else if (f.missTag) body.append(el('p', 'tie', `${f.missTag}.`));
-  if (f.tie) body.append(el('p', 'tie', f.tie));
-
-  if (f.status !== 'info') {
+  if (f.status === 'reference') {
     const rows = el('ul', 'rows');
     for (const r of f.rows) {
       const li = el('li');
       li.append(el('span', null, r.label), el('b', null, r.value));
-      if (f.status !== 'info') li.append(meter(r.g, TONE[f.status]));
-      li.append(el('span', 'want', r.want));
       rows.append(li);
     }
     body.append(rows);
@@ -516,20 +495,20 @@ function card(f, first) {
   if (flagged && f.cost) {
     const dl = el('dl', 'explain');
     const d1 = el('div'), d2 = el('div');
-    d1.append(el('dt', null, 'What it costs you'), el('dd', null, f.cost));
-    d2.append(el('dt', null, 'Why it happens'), el('dd', null, f.why));
+    d1.append(el('dt', null, 'What it can cost'), el('dd', null, f.cost));
+    d2.append(el('dt', null, 'One possible cause'), el('dd', null, f.why));
     dl.append(d1, d2);
     body.append(dl);
     const fix = el('div', 'fix'), ol = el('ol');
     const step = (title, text) => { const li = el('li'); li.append(el('b', null, title), text); ol.append(li); };
     step(`At home: ${lowerFirst(f.home.name)}`, f.home.how);
     step(`At the range: ${lowerFirst(f.range.name)}`, f.range.how);
-    step('Then check it', `Film another swing from the same spot and run it through here. You have fixed it when ${lowerFirst(f.done)}`);
-    fix.append(el('h4', null, 'How to fix it'), ol);
+    step('Film again from the same spot', f.done);
+    fix.append(el('h4', null, 'Try this'), ol);
     body.append(fix);
   }
 
-  const before = past(f.id);
+  const before = f.status === 'info' ? [] : past(f.id);
   if (before.length) {
     const p = el('p', 'past');
     p.append(`Your last ${before.length === 1 ? 'swing' : `${before.length} swings`} from this angle:`);
@@ -621,14 +600,14 @@ function remember() {
   if (S.kind !== 'video' || !S.sw || !S.histId) return;
   const sw = S.sw;
   const all = store.get(HIST, []).filter((e) => e.id !== S.histId);
-  all.push({ id: S.histId, ts: Date.now(), view: sw.view, hand: sw.hand, f: sw.findings.filter((f) => f.status !== 'info').map((f) => ({ id: f.id, s: f.status, t: f.rows[0].value })) });
+  if (sw.m.graded) all.push({ version: 3, id: S.histId, ts: Date.now(), view: sw.view, hand: sw.hand, f: sw.findings.filter((f) => f.status !== 'info').map((f) => ({ id: f.id, s: f.status, t: f.rows[0].value })) });
   store.set(HIST, all.slice(-60));
 }
 
 function past(id) {
   if (S.kind !== 'video' || !S.sw) return [];
   return store.get(HIST, [])
-    .filter((e) => e.id !== S.histId && e.view === S.sw.view && e.hand === S.sw.hand)
+    .filter((e) => e.version === 3 && e.id !== S.histId && e.view === S.sw.view && e.hand === S.sw.hand)
     .map((e) => (e.f || []).find((x) => x.id === id))
     .filter((x) => x && x.s !== 'info')
     .slice(-5);
