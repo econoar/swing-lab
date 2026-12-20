@@ -150,6 +150,9 @@ function fail(code) { const e = new Error(code); e.code = code; return e; }
 
 const PROBLEMS = {
   format: ['This browser could not open that video', 'Try another clip. On an iPhone, clips filmed in High Efficiency format can fail in some browsers: set Camera → Formats → Most Compatible, or send the clip to yourself first so it converts.'],
+  late: ['I missed your setup', 'Start recording before you move. Stand still over the ball for a moment, then make one full swing.'],
+  incomplete: ['I missed the follow-through', 'Keep recording until your hands finish high and stop moving. Leave room above your head.'],
+  gap: ['I lost track during the swing', 'Film one golfer in good light. Keep the hands, hips and feet in view from setup through the finish.'],
   nobody: ['Could not find a golfer in the picture', 'The tracker needs your whole body in view, feet included, in decent light. Move the phone back a little and try again.'],
   noswing: ['Could not find a full swing', 'It looks for both hands going up to shoulder height or higher, coming down through the ball and finishing high. Chips and pitches do not register, and neither does a clip that starts halfway through the backswing.'],
   engine: ['The tracker could not start', 'The body tracker downloads the first time you check a video, and it did not arrive. Check your connection and try again; if it keeps happening, try an up-to-date Chrome or Safari.'],
@@ -299,7 +302,7 @@ async function run(file) {
       setWork('Measuring your swing', '', 0);
       takes[0].raw = await trackTake(takes[0], ctl.signal);
       let r = analyze(takes[0].raw, { ...readOpts(), near: takes[0].near });
-      if (!r.ok) throw fail(r.reason === 'lost' ? 'nobody' : 'noswing');
+      if (!r.ok) throw fail(r.reason === 'lost' ? 'nobody' : r.reason);
       if (takes.length === 1 && takes[0].near === undefined && r.swings.length > 1) {
         // a short clip with several swings in it: they all share one track
         const all = r.swings.filter((s) => s.addressSeen);
@@ -342,7 +345,7 @@ async function switchTake(j) {
       tk.raw = await trackTake(tk, ctl.signal);
     }
     const r = analyze(tk.raw, { ...readOpts(), near: tk.near });
-    if (!r.ok) throw fail('noswing');
+    if (!r.ok) throw fail(r.reason === 'lost' ? 'nobody' : r.reason);
     S.current = j;
     openResult(r, tk);
   } catch (e) {
@@ -395,6 +398,7 @@ function buildReport() {
   const sw = S.sw, plan = S.plan, example = S.kind === 'example';
   $('context').textContent = `${example ? 'Example swing' : 'Your swing'} · ${sw.labels.view} · ${sw.labels.hand}`;
   $('adjustBtn').hidden = example;
+  $('jumps').querySelector('[data-at="finish"]').hidden = sw.time.finish === null;
   $('exampleLink').hidden = !example;
 
   const takes = $('takes');
@@ -604,6 +608,7 @@ function updateControls() {
   if (!S.dragging) $('scrub').value = String(Math.round(((S.f - S.range[0]) / (S.range[1] - S.range[0] || 1)) * 1000));
   let near = null, gap = Infinity;
   for (const b of $('jumps').children) {
+    if (b.hidden) continue;
     const d = Math.abs(frameFor(b.dataset.at) - S.f);
     if (d < gap) { gap = d; near = b; }
   }

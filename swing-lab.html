@@ -1296,8 +1296,9 @@ function prepare(raw) {
   const ok = new Uint8Array(n);
   let tracked = 0;
   for (let i = 0; i < n; i++) {
+    const { lm } = frames[i];
     t[i] = frames[i].t;
-    if (frames[i].lm) {
+    if (lm?.length === 132 && lm.every(Number.isFinite)) {
       ok[i] = 1;
       tracked++;
     }
@@ -1329,7 +1330,7 @@ function prepare(raw) {
   const sBody = 0.04 * rate, sFast = 0.017 * rate;
   const P = { n, t, rate, W, H, ok, trackedFrac: n ? tracked / n : 0, x: [], y: [], fx: [], fy: [], vis: [], wx: [], wy: [], wz: [] };
   if (!tracked) return P;
-  const hasWorld = frames.some((f) => f.wl);
+  const hasWorld = frames.every((f, i) => !ok[i] || f.wl?.length === 132 && f.wl.every(Number.isFinite));
   for (let k = 0; k < 33; k++) {
     const rx = col("lm", k, 0, W), ry = col("lm", k, 1, H);
     P.x.push(smooth(rx, sBody));
@@ -1482,14 +1483,29 @@ function refine(P, S2, sw, lowBound, highBound) {
   }
   let vDown = 0;
   for (let i = top; i <= Math.min(highBound, impact + Math.round(0.2 * rate * k)); i++) vDown = Math.max(vDown, speed[i]);
-  let finish2 = highBound;
-  for (let i = impact + Math.max(1, Math.round(0.2 * rate)); i <= highBound; i++) {
+  let finish2 = null;
+  for (let i = impact + Math.max(1, Math.round(0.2 * rate)); i < highBound; i++) {
     if (speed[i] < 0.12 * vDown && u[i] > 0.5) {
       finish2 = i;
       break;
     }
   }
-  return { a0, a1, takeaway, top, impact, exact, finish: finish2, addressSeen, k, vDown };
+  return { a0, a1, takeaway, top, impact, exact, finish: finish2, addressSeen, k };
+}
+function visible(lm, k) {
+  const i = k * 4;
+  return lm && lm[i + 3] > 0.5 && lm[i] >= 0 && lm[i] <= 1 && lm[i + 1] >= 0 && lm[i + 1] <= 1;
+}
+function incomplete(raw, P, S2, sw, ph) {
+  const { a0, a1, takeaway, top, impact } = ph;
+  if (!ph.addressSeen || a0 === a1 || takeaway >= top) return "late";
+  if (!sw.B || impact <= top || impact >= sw.B.a || S2.u[impact] > LO) return "incomplete";
+  for (let i = a0; i <= impact; i++) if (!P.ok[i]) return "gap";
+  for (const i of [a0, a1, takeaway, top, impact]) {
+    const seen = (k) => visible(raw.frames[i].lm, k);
+    if (!seen(23) || !seen(24) || !(seen(15) || seen(16)) || !(seen(11) || seen(12)) || !(seen(27) || seen(28))) return "gap";
+  }
+  return null;
 }
 var TEXT = {
   views: { dtl: "Down the line", fo: "Face on" },
@@ -1672,28 +1688,9 @@ function measure(P, S2, ph, lowBound, highBound, opts) {
   kA.pelvis = 0;
   kA.headUp = 0;
   kA.headSide = 0;
-  if (!ph.addressSeen) notes.push("The video starts after the swing was already under way, so there is no still setup position to measure from. Start recording a second or two before you take the club back.");
-  const end = Math.min(highBound, Math.max(finish2, impact + 1));
-  let fin = null, hold = end;
-  if (view === "fo") {
-    const last = Math.min(highBound, finish2 + Math.round(0.5 * rate));
-    if (last - impact >= 0.25 * rate) {
-      let best = -Infinity;
-      for (let i = impact; i <= last; i++) {
-        const v = pct((S2.hipX[i] - P.x[lead.ank][i]) * dir);
-        if (v > best) {
-          best = v;
-          hold = i;
-        }
-      }
-      const lift = (toeY, heelY) => pct(toeY - heelY);
-      const seen = Math.min(P.vis[trail.heel][hold], P.vis[trail.toe][hold]) > 0.5;
-      fin = {
-        hips: best,
-        heel: seen ? lift(P.y[trail.toe][hold], P.y[trail.heel][hold]) - lift(py(trail.toe), py(trail.heel)) : NaN
-      };
-    }
-  }
+  const finishSeen = finish2 !== null && !!P.ok[finish2];
+  const end = finishSeen ? finish2 : highBound;
+  const fin = view === "fo" && finishSeen && P.vis[lead.ank][end] > 0.5 ? { hips: pct((S2.hipX[end] - P.x[lead.ank][end]) * dir) } : null;
   const leadLegSeen = Math.min(at(P.vis[lead.knee]), at(P.vis[lead.ank])) > 0.7;
   const downFrames = Math.max(1, Math.round(down / frameSec));
   const m = {
@@ -1730,8 +1727,8 @@ function measure(P, S2, ph, lowBound, highBound, opts) {
     shaky,
     drift,
     notes,
-    idx: { start: lowBound, a0, a1, takeaway, top, impact, finish: end, hold, end: highBound },
-    time: { takeaway: t[takeaway], top: t[top], impact: ph.exact, finish: t[end] },
+    idx: { start: lowBound, a0, a1, takeaway, top, impact, finish: end, hold: end, end: highBound },
+    time: { takeaway: t[takeaway], top: t[top], impact: ph.exact, finish: finishSeen ? t[end] : null },
     addressSeen: ph.addressSeen,
     leadLegSeen,
     tempo: { back, down, ratio, frameSec },
@@ -1764,12 +1761,13 @@ function locate(raw) {
     const ph = refine(P, S2, sw, lo, hi);
     const k = ph.k >= 2.5 ? ph.k : 1;
     const from = Math.max(P.t[lo], P.t[ph.takeaway] - 1 * k);
-    const to = Math.min(P.t[hi], Math.max(ph.exact + 1.3 * k, P.t[ph.finish] + 0.3 * k));
+    const to = Math.min(P.t[hi], Math.max(ph.exact + 1.3 * k, P.t[ph.finish ?? sw.B?.pk ?? sw.lo] + 0.3 * k));
     out.push({ from, to, top: P.t[ph.top], impact: ph.exact, addressSeen: ph.addressSeen, k });
   });
   return { tracked: P.trackedFrac, swings: out };
 }
 function analyze(raw, opts = {}) {
+  if (!(raw.width > 0 && raw.height > 0) || raw.frames.some(({ t }, i, frames) => !Number.isFinite(t) || i && t <= frames[i - 1].t)) return { ok: false, reason: "format", tracked: 0 };
   const P = prepare(raw);
   if (P.n < 8 || P.trackedFrac < 0.5) return { ok: false, reason: "lost", tracked: P.trackedFrac, P };
   const S2 = series(P);
@@ -1780,11 +1778,19 @@ function analyze(raw, opts = {}) {
     pick2.sort((a, b) => Math.abs(P.t[sws[a].lo] - opts.near) - Math.abs(P.t[sws[b].lo] - opts.near));
     pick2 = [pick2[0]];
   }
-  const swings = pick2.map((j) => {
+  const swings = [];
+  let reason;
+  for (const j of pick2) {
     const [lo, hi] = bounds(P, S2, sws, j);
     const ph = refine(P, S2, sws[j], lo, hi);
-    return measure(P, S2, ph, lo, hi, opts);
-  });
+    const problem = incomplete(raw, P, S2, sws[j], ph);
+    if (problem) {
+      reason ??= problem;
+      continue;
+    }
+    swings.push(measure(P, S2, ph, lo, hi, opts));
+  }
+  if (!swings.length) return { ok: false, reason, tracked: P.trackedFrac, P };
   return { ok: true, P, swings, tracked: P.trackedFrac };
 }
 
@@ -2398,6 +2404,9 @@ function fail(code) {
 }
 var PROBLEMS = {
   format: ["This browser could not open that video", "Try another clip. On an iPhone, clips filmed in High Efficiency format can fail in some browsers: set Camera \u2192 Formats \u2192 Most Compatible, or send the clip to yourself first so it converts."],
+  late: ["I missed your setup", "Start recording before you move. Stand still over the ball for a moment, then make one full swing."],
+  incomplete: ["I missed the follow-through", "Keep recording until your hands finish high and stop moving. Leave room above your head."],
+  gap: ["I lost track during the swing", "Film one golfer in good light. Keep the hands, hips and feet in view from setup through the finish."],
   nobody: ["Could not find a golfer in the picture", "The tracker needs your whole body in view, feet included, in decent light. Move the phone back a little and try again."],
   noswing: ["Could not find a full swing", "It looks for both hands going up to shoulder height or higher, coming down through the ball and finishing high. Chips and pitches do not register, and neither does a clip that starts halfway through the backswing."],
   engine: ["The tracker could not start", "The body tracker downloads the first time you check a video, and it did not arrive. Check your connection and try again; if it keeps happening, try an up-to-date Chrome or Safari."],
@@ -2565,7 +2574,7 @@ async function run(file) {
       setWork("Measuring your swing", "", 0);
       takes[0].raw = await trackTake(takes[0], ctl.signal);
       let r = analyze(takes[0].raw, { ...readOpts(), near: takes[0].near });
-      if (!r.ok) throw fail(r.reason === "lost" ? "nobody" : "noswing");
+      if (!r.ok) throw fail(r.reason === "lost" ? "nobody" : r.reason);
       if (takes.length === 1 && takes[0].near === void 0 && r.swings.length > 1) {
         const all = r.swings.filter((s) => s.addressSeen);
         const list = all.length ? all : r.swings;
@@ -2608,7 +2617,7 @@ async function switchTake(j) {
       tk.raw = await trackTake(tk, ctl.signal);
     }
     const r = analyze(tk.raw, { ...readOpts(), near: tk.near });
-    if (!r.ok) throw fail("noswing");
+    if (!r.ok) throw fail(r.reason === "lost" ? "nobody" : r.reason);
     S.current = j;
     openResult(r, tk);
   } catch (e) {
@@ -2663,6 +2672,7 @@ function buildReport() {
   const sw = S.sw, plan = S.plan, example = S.kind === "example";
   $("context").textContent = `${example ? "Example swing" : "Your swing"} \xB7 ${sw.labels.view} \xB7 ${sw.labels.hand}`;
   $("adjustBtn").hidden = example;
+  $("jumps").querySelector('[data-at="finish"]').hidden = sw.time.finish === null;
   $("exampleLink").hidden = !example;
   const takes = $("takes");
   takes.textContent = "";
@@ -2885,6 +2895,7 @@ function updateControls() {
   if (!S.dragging) $("scrub").value = String(Math.round((S.f - S.range[0]) / (S.range[1] - S.range[0] || 1) * 1e3));
   let near = null, gap = Infinity;
   for (const b of $("jumps").children) {
+    if (b.hidden) continue;
     const d = Math.abs(frameFor(b.dataset.at) - S.f);
     if (d < gap) {
       gap = d;

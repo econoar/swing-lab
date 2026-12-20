@@ -76,7 +76,11 @@ export function prepare(raw) {
   const t = new Float64Array(n);
   const ok = new Uint8Array(n);
   let tracked = 0;
-  for (let i = 0; i < n; i++) { t[i] = frames[i].t; if (frames[i].lm) { ok[i] = 1; tracked++; } }
+  for (let i = 0; i < n; i++) {
+    const { lm } = frames[i];
+    t[i] = frames[i].t;
+    if (lm?.length === 132 && lm.every(Number.isFinite)) { ok[i] = 1; tracked++; }
+  }
   const span = n > 1 ? t[n - 1] - t[0] : 0;
   const rate = span > 0 ? (n - 1) / span : 30;
 
@@ -102,7 +106,7 @@ export function prepare(raw) {
   const sBody = 0.04 * rate, sFast = 0.017 * rate;
   const P = { n, t, rate, W, H, ok, trackedFrac: n ? tracked / n : 0, x: [], y: [], fx: [], fy: [], vis: [], wx: [], wy: [], wz: [] };
   if (!tracked) return P;
-  const hasWorld = frames.some((f) => f.wl);
+  const hasWorld = frames.every((f, i) => !ok[i] || (f.wl?.length === 132 && f.wl.every(Number.isFinite)));
   for (let k = 0; k < 33; k++) {
     const rx = col('lm', k, 0, W), ry = col('lm', k, 1, H);
     P.x.push(smooth(rx, sBody)); P.y.push(smooth(ry, sBody));
@@ -253,11 +257,31 @@ function refine(P, S, sw, lowBound, highBound) {
   // finish: hands have gone back up and slowed right down
   let vDown = 0;
   for (let i = top; i <= Math.min(highBound, impact + Math.round(0.2 * rate * k)); i++) vDown = Math.max(vDown, speed[i]);
-  let finish = highBound;
-  for (let i = impact + Math.max(1, Math.round(0.2 * rate)); i <= highBound; i++) {
+  let finish = null;
+  for (let i = impact + Math.max(1, Math.round(0.2 * rate)); i < highBound; i++) {
     if (speed[i] < 0.12 * vDown && u[i] > 0.5) { finish = i; break; }
   }
-  return { a0, a1, takeaway, top, impact, exact, finish, addressSeen, k, vDown };
+  return { a0, a1, takeaway, top, impact, exact, finish, addressSeen, k };
+}
+
+// Interpolation helps locate a candidate, but cannot establish an event.
+// Use the original observation (including visibility), never its smoothed substitute.
+function visible(lm, k) {
+  const i = k * 4;
+  return lm && lm[i + 3] > 0.5 && lm[i] >= 0 && lm[i] <= 1 && lm[i + 1] >= 0 && lm[i + 1] <= 1;
+}
+
+function incomplete(raw, P, S, sw, ph) {
+  const { a0, a1, takeaway, top, impact } = ph;
+  if (!ph.addressSeen || a0 === a1 || takeaway >= top) return 'late';
+  if (!sw.B || impact <= top || impact >= sw.B.a || S.u[impact] > LO) return 'incomplete';
+  for (let i = a0; i <= impact; i++) if (!P.ok[i]) return 'gap';
+  for (const i of [a0, a1, takeaway, top, impact]) {
+    const seen = (k) => visible(raw.frames[i].lm, k);
+    if (!seen(23) || !seen(24) || !(seen(15) || seen(16)) ||
+        !(seen(11) || seen(12)) || !(seen(27) || seen(28))) return 'gap';
+  }
+  return null;
 }
 
 // ---------- 5. measure ----------
@@ -439,27 +463,11 @@ function measure(P, S, ph, lowBound, highBound, opts) {
   kA.spine = at(spine); kA.kneeLead = at(kneeLead); kA.kneeTrail = at(kneeTrail); kA.armLead = at(armLead);
   kA.pelvis = 0; kA.headUp = 0; kA.headSide = 0;
 
-  if (!ph.addressSeen) notes.push('The video starts after the swing was already under way, so there is no still setup position to measure from. Start recording a second or two before you take the club back.');
-
-  // --- the finish, face on: do the hips get over the lead foot, and does the trail heel come up? ---
-  const end = Math.min(highBound, Math.max(finish, impact + 1));
-  let fin = null, hold = end;
-  if (view === 'fo') {
-    const last = Math.min(highBound, finish + Math.round(0.5 * rate));
-    if (last - impact >= 0.25 * rate) {
-      let best = -Infinity;
-      for (let i = impact; i <= last; i++) {
-        const v = pct((S.hipX[i] - P.x[lead.ank][i]) * dir);
-        if (v > best) { best = v; hold = i; }
-      }
-      const lift = (toeY, heelY) => pct(toeY - heelY); // how far the heel sits above the toe
-      const seen = Math.min(P.vis[trail.heel][hold], P.vis[trail.toe][hold]) > 0.5;
-      fin = {
-        hips: best,
-        heel: seen ? lift(P.y[trail.toe][hold], P.y[trail.heel][hold]) - lift(py(trail.toe), py(trail.heel)) : NaN,
-      };
-    }
-  }
+  // Use the observed slowdown, never the most flattering hip position since impact.
+  const finishSeen = finish !== null && !!P.ok[finish];
+  const end = finishSeen ? finish : highBound;
+  const fin = view === 'fo' && finishSeen && P.vis[lead.ank][end] > 0.5
+    ? { hips: pct((S.hipX[end] - P.x[lead.ank][end]) * dir) } : null;
 
   const leadLegSeen = Math.min(at(P.vis[lead.knee]), at(P.vis[lead.ank])) > 0.7;
   const downFrames = Math.max(1, Math.round(down / frameSec));
@@ -481,8 +489,8 @@ function measure(P, S, ph, lowBound, highBound, opts) {
   return {
     view, viewAuto, hand, handAuto, dir, lead: hand === 'R' ? 'L' : 'R',
     yaw, widthRatio, bodyPx, shaky, drift, notes,
-    idx: { start: lowBound, a0, a1, takeaway, top, impact, finish: end, hold, end: highBound },
-    time: { takeaway: t[takeaway], top: t[top], impact: ph.exact, finish: t[end] },
+    idx: { start: lowBound, a0, a1, takeaway, top, impact, finish: end, hold: end, end: highBound },
+    time: { takeaway: t[takeaway], top: t[top], impact: ph.exact, finish: finishSeen ? t[end] : null },
     addressSeen: ph.addressSeen, leadLegSeen,
     tempo: { back, down, ratio, frameSec },
     series: { pelvis, headUp, headSide, spine, kneeLead, kneeTrail, armLead, u: S.u },
@@ -517,7 +525,7 @@ export function locate(raw) {
     const ph = refine(P, S, sw, lo, hi);
     const k = ph.k >= 2.5 ? ph.k : 1; // a coarse pass cannot tell 1× from 2×; only stretch for clear slow motion
     const from = Math.max(P.t[lo], P.t[ph.takeaway] - 1.0 * k);
-    const to = Math.min(P.t[hi], Math.max(ph.exact + 1.3 * k, P.t[ph.finish] + 0.3 * k));
+    const to = Math.min(P.t[hi], Math.max(ph.exact + 1.3 * k, P.t[ph.finish ?? sw.B?.pk ?? sw.lo] + 0.3 * k));
     out.push({ from, to, top: P.t[ph.top], impact: ph.exact, addressSeen: ph.addressSeen, k });
   });
   return { tracked: P.trackedFrac, swings: out };
@@ -526,6 +534,8 @@ export function locate(raw) {
 // Full pass over a clip (or one window of a longer video).
 // opts: { view, hand, heightCm, units, slowFactor, near }
 export function analyze(raw, opts = {}) {
+  if (!(raw.width > 0 && raw.height > 0) || raw.frames.some(({ t }, i, frames) =>
+    !Number.isFinite(t) || (i && t <= frames[i - 1].t))) return { ok: false, reason: 'format', tracked: 0 };
   const P = prepare(raw);
   if (P.n < 8 || P.trackedFrac < 0.5) return { ok: false, reason: 'lost', tracked: P.trackedFrac, P };
   const S = series(P);
@@ -536,10 +546,15 @@ export function analyze(raw, opts = {}) {
     pick.sort((a, b) => Math.abs(P.t[sws[a].lo] - opts.near) - Math.abs(P.t[sws[b].lo] - opts.near));
     pick = [pick[0]];
   }
-  const swings = pick.map((j) => {
+  const swings = [];
+  let reason;
+  for (const j of pick) {
     const [lo, hi] = bounds(P, S, sws, j);
     const ph = refine(P, S, sws[j], lo, hi);
-    return measure(P, S, ph, lo, hi, opts);
-  });
+    const problem = incomplete(raw, P, S, sws[j], ph);
+    if (problem) { reason ??= problem; continue; }
+    swings.push(measure(P, S, ph, lo, hi, opts));
+  }
+  if (!swings.length) return { ok: false, reason, tracked: P.trackedFrac, P };
   return { ok: true, P, swings, tracked: P.trackedFrac };
 }

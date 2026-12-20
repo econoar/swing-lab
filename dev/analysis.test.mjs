@@ -43,3 +43,35 @@ test('a constant slow-motion factor rescales both times without changing the rat
   assert.equal(adjusted.down, tempo.down / 4);
   assert.equal(adjusted.ratio, tempo.ratio);
 });
+
+test('a late start and a clip ending at the bottom cannot produce coaching', () => {
+  const raw = example();
+  assert.equal(analyze({ ...raw, frames: raw.frames.slice(83) }).reason, 'late');
+  assert.equal(analyze({ ...raw, frames: raw.frames.slice(0, 109) }).reason, 'incomplete');
+  const [cut] = analyze({ ...raw, frames: raw.frames.slice(0, 131) }).swings;
+  assert.equal(cut.time.finish, null);
+  assert.equal(cut.m.finish, null);
+});
+
+test('do not fill in missing events, hidden hands or cropped feet', () => {
+  for (const [from, to] of [[90, 101], [84, 99], [107, 115]]) {
+    const raw = example();
+    for (let i = from; i <= to; i++) raw.frames[i].lm = raw.frames[i].wl = null;
+    assert.equal(analyze(raw).ok, false);
+  }
+  for (const [points, component, value] of [[[15,16], 3, 0], [[27,28], 1, 1.1], [[23], 0, NaN]]) {
+    const raw = example();
+    for (const k of points) raw.frames[96].lm[4 * k + component] = value;
+    assert.equal(analyze(raw).ok, false);
+  }
+});
+
+test('fallback on missing world data and reject broken media timestamps', () => {
+  const raw = example();
+  raw.frames[30].wl = null;
+  const result = analyze(raw);
+  assert.ok(result.ok);
+  assert.equal(result.P.hasWorld, false);
+  raw.frames[30].t = raw.frames[29].t;
+  assert.equal(analyze(raw).reason, 'format');
+});
