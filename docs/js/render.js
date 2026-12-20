@@ -217,8 +217,7 @@ function stance(E) {
   const y = Math.max(a[1], b[1]) + lw * 4;
   stroke(ctx, INK.ref, 2, [5, 5], () => { ctx.moveTo(c[0], c[1]); ctx.lineTo(c[0], y); ctx.moveTo(d[0], d[1]); ctx.lineTo(d[0], y); });
   stroke(ctx, ink, lw + 2, null, () => { ctx.moveTo(a[0], y); ctx.lineTo(b[0], y); });
-  const v = Math.abs(a[0] - b[0]) / (Math.abs(c[0] - d[0]) || 1);
-  return `Feet ${v.toFixed(1)}× as wide as your shoulders`;
+  return `Ankles ${E.sw.m.stance.toFixed(1)}× as wide as your shoulders`;
 }
 
 function finish(E) {
@@ -294,11 +293,14 @@ export function drawStage(ctx, P, sw, f, o) {
     skeleton(ctx, p, T, R, lw);
     ctx.globalAlpha = 1;
   }
-  const E = { ctx, T, p, sw, f, R, lw, body, w, h, rate: P.rate, units: sw.units };
+  // The skeleton follows fast motion. Evidence must use the same smoothing as
+  // the displayed measurements, particularly around the fast impact frames.
+  const measured = { fx: P.x, fy: P.y, n: P.n };
+  const E = { ctx, T, p: poseAt(measured, f), sw, f, R, lw, body, w, h, rate: P.rate, units: sw.units };
   // the head is always marked against its setup position, unless the selected finding draws it itself
-  if (sw.m.graded && o.head && !(draw && (c.id === 'headHeight' || c.id === 'headSide'))) headRings(E, INK.bone, lw, true);
+  if (sw.m.graded && o.head && P.vis[7][Math.round(f)] > 0.5 && P.vis[8][Math.round(f)] > 0.5 && !(draw && (c.id === 'headHeight' || c.id === 'headSide'))) headRings(E, INK.bone, lw, true);
   if (!draw) return '';
-  E.pA = poseAt(P, 0.5 * (sw.idx.a0 + sw.idx.a1));
+  if (c.id === 'stance' || c.id === 'posture' || c.id === 'lean') E.pA = poseAt(measured, 0.5 * (sw.idx.a0 + sw.idx.a1));
   E.ink = STATUS[c.status] || STATUS.info;
   return draw(E);
 }

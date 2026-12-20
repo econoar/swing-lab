@@ -131,12 +131,13 @@ async function loadExample() {
     };
     $('demoName').textContent = f.name;
     $('demo').hidden = false;
+    $('exampleBtn').hidden = false;
   } catch (_) { /* no example available: the page still works */ }
 }
 
 function showExample() {
   if (!S.exampleRaw || S.busy) return;
-  const r = analyze(S.exampleRaw, { units: $('optUnits').value, heightCm: S.heightCm });
+  const r = analyze(S.exampleRaw, { units: $('optUnits').value });
   if (!r.ok) return;
   S.kind = 'example'; S.takes = []; S.current = 0; S.histId = null;
   S.raw = S.exampleRaw; S.near = undefined;
@@ -149,14 +150,14 @@ function showExample() {
 function fail(code) { const e = new Error(code); e.code = code; return e; }
 
 const PROBLEMS = {
-  format: ['This browser could not open that video', 'Try another clip. On an iPhone, clips filmed in High Efficiency format can fail in some browsers: set Camera → Formats → Most Compatible, or send the clip to yourself first so it converts.'],
+  format: ['This browser could not read the video', 'Try a shorter clip or export a regular H.264 MP4 on this device. For a new iPhone recording, try Settings → Camera → Formats → Most Compatible.'],
   late: ['I missed your setup', 'Start recording before you move. Stand still over the ball for a moment, then make one full swing.'],
   incomplete: ['I missed the follow-through', 'Keep recording until your hands finish high and stop moving. Leave room above your head.'],
   gap: ['I lost track during the swing', 'Film one golfer in good light. Keep the hands, hips and feet in view from setup through the finish.'],
   nobody: ['Could not find a golfer in the picture', 'The tracker needs your whole body in view, feet included, in decent light. Move the phone back a little and try again.'],
   noswing: ['Could not find a full swing', 'It looks for both hands going up to shoulder height or higher, coming down through the ball and finishing high. Chips and pitches do not register, and neither does a clip that starts halfway through the backswing.'],
-  engine: ['The tracker could not start', 'The body tracker downloads the first time you check a video, and it did not arrive. Check your connection and try again; if it keeps happening, try an up-to-date Chrome or Safari.'],
-  nogl: ['This browser has graphics acceleration turned off', 'The tracker needs WebGL to read video frames. Turn on hardware acceleration in the browser settings, or open this page in Chrome or Safari on your phone.'],
+  engine: ['The tracker could not start', 'Check your connection so the browser can download the tracker. If that fails, reload the page in a current version of Chrome or Safari.'],
+  nogl: ['Graphics support is unavailable', 'Try opening this page directly in Chrome or Safari. If you use a computer, check that hardware acceleration is enabled.'],
 };
 
 function hasWebGL() {
@@ -387,9 +388,10 @@ function present(r, keep) {
   enterReport();
   buildReport();
   S.lastW = 0; layoutStage();
-  const again = keep && sw.findings.find((f) => f.id === keep.focus);
+  const again = keep && sw.findings.find((f) => f.id === keep.focus && f.status !== 'info');
   if (again) { select(again, false); setFrame(keep.frame); }
   else if (S.plan.first) select(S.plan.first, true);
+  else if (sw.m.graded) select(sw.findings.find(f => f.id === (sw.view === 'fo' ? 'sway' : 'earlyExt')), true);
   else { S.focus = null; pause(); setFrame(frameFor('address')); S.jumped = true; }
 }
 
@@ -416,19 +418,15 @@ function buildReport() {
   for (const n of sw.notes) notes.append(el('li', null, n));
   notes.hidden = !sw.notes.length;
 
-  const count = (s) => sw.findings.filter((f) => f.status === s).length;
-  const parts = [];
-  if (count('work')) parts.push(`${count('work')} to fix`);
-  if (count('watch')) parts.push(`${count('watch')} worth checking`);
-  if (count('reference')) parts.push(`${count('reference')} for comparison`);
-  if (count('info')) parts.push(`${count('info')} not measured`);
-  const tally = $('tally');
-  tally.textContent = '';
-  tally.append(el('b', null, `${sw.findings.length} checks from this angle: `), parts.join(', ') + '.');
-
+  const assumption = $('optUnits').value === 'cm' ? '175 cm' : '5 ft 9 in';
+  $('tally').hidden = !sw.m.graded;
+  $('tally').textContent = sw.units.assumed
+    ? `Distances assume ${assumption}.${example ? '' : ' Tap Change to set your height.'} Impact is estimated from your hands.`
+    : 'Distances use your height. Impact is estimated from your hands.';
+  $('miss').hidden = !sw.m.graded;
   for (const b of $('miss').querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.miss === S.miss));
   $('missNote').textContent = plan.missNote || '';
-  $('missNote').hidden = !plan.missNote;
+  $('missNote').hidden = !sw.m.graded || !plan.missNote;
 
   let box = $('first');
   box.textContent = ''; $('findings').textContent = '';
@@ -480,7 +478,7 @@ function card(f, first) {
   h.append(head);
 
   const body = el('div', 'fbody');
-  body.append(el('p', 'saw', f.aka && flagged ? `${f.saw} Coaches call this ${f.aka}.` : f.saw));
+  body.append(el('p', 'saw', f.saw));
   if (first && S.plan.reason) body.append(el('p', 'tie', S.plan.reason));
   if (f.status === 'reference') {
     const rows = el('ul', 'rows');
@@ -496,16 +494,15 @@ function card(f, first) {
     const dl = el('dl', 'explain');
     const d1 = el('div'), d2 = el('div');
     d1.append(el('dt', null, 'What it can cost'), el('dd', null, f.cost));
-    d2.append(el('dt', null, 'One possible cause'), el('dd', null, f.why));
+    d2.append(el('dt', null, 'One possible cause'), el('dd', null, f.aka ? `${f.why} Coaches call this pattern ${f.aka}.` : f.why));
     dl.append(d1, d2);
-    body.append(dl);
     const fix = el('div', 'fix'), ol = el('ol');
     const step = (title, text) => { const li = el('li'); li.append(el('b', null, title), text); ol.append(li); };
-    step(`At home: ${lowerFirst(f.home.name)}`, f.home.how);
-    step(`At the range: ${lowerFirst(f.range.name)}`, f.range.how);
+    step(`At home · ${lowerFirst(f.home.name)}`, f.home.how);
+    step(`At the range · ${lowerFirst(f.range.name)}`, f.range.how);
     step('Film again from the same spot', f.done);
     fix.append(el('h4', null, 'Try this'), ol);
-    body.append(fix);
+    body.append(fix, dl);
   }
 
   const before = f.status === 'info' ? [] : past(f.id);
@@ -521,7 +518,7 @@ function card(f, first) {
     const open = !art.classList.contains('open') || S.focus !== f;
     art.classList.toggle('open', open);
     head.setAttribute('aria-expanded', String(open));
-    select(f, true);
+    if (open && f.status !== 'info') select(f, true);
   });
   art.append(h, body);
   return art;
@@ -571,7 +568,7 @@ function draw() {
   const ctx = $('overlay').getContext('2d');
   ctx.setTransform(S.dpr, 0, 0, S.dpr, 0, 0);
   const show = S.lines || S.kind !== 'video';
-  const head = show && S.sw.m.graded; // without a still setup there is nothing to compare the head with
+  const head = show && S.sw.m.graded && S.sw.m.head.seen && S.focus?.status !== 'info';
   const text = drawStage(ctx, S.P, S.sw, S.f, {
     w: S.stageW, h: S.stageH, vp: S.vp, backdrop: S.kind !== 'video', skeleton: show, head,
     focus: show && S.focus && S.focus.status !== 'info' ? { id: S.focus.show, status: S.focus.status } : null,
@@ -673,8 +670,12 @@ function tick(now) {
   S.lastNow = now;
   if (S.mode === 'home' && S.demo && !document.hidden) {
     // the example loops on the home screen, with a short hold at the finish
-    const d = S.demo, span = d.to - d.from, holdFor = 0.9 * d.P.rate;
-    d.t = (d.t + dt * 0.5 * d.P.rate) % (span + holdFor);
+    const d = S.demo;
+    const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (still && d.still) return;
+    d.still = still;
+    const span = d.to - d.from, holdFor = 0.9 * d.P.rate;
+    d.t = still ? d.sw.idx.top - d.from : (d.t + dt * 0.5 * d.P.rate) % (span + holdFor);
     const cv = $('demoCanvas'), ctx = cv.getContext('2d');
     ctx.setTransform(2, 0, 0, 2, 0, 0);
     const text = drawStage(ctx, d.P, d.sw, d.from + Math.min(d.t, span), { w: cv.width / 2, h: cv.height / 2, vp: d.vp, backdrop: true, focus: d.focus });

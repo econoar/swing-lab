@@ -140,7 +140,6 @@ main { max-width: 1180px; margin: 0 auto; }
 .finding.sel { border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink); }
 .fhead { display: grid; grid-template-columns: auto 1fr auto; gap: 2px 12px; align-items: center; width: 100%; text-align: left; background: none; border: 0; padding: 13px 14px; }
 .chip { grid-row: span 2; width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; font-weight: 700; font-size: 15px; font-family: var(--mono); }
-.chip.good { background: var(--good-bg); color: var(--good); }
 .chip.watch { background: var(--watch-bg); color: var(--watch); }
 .chip.work { background: var(--work-bg); color: var(--work); }
 .chip.reference, .chip.info { background: var(--rule); color: var(--muted); }
@@ -172,7 +171,6 @@ main { max-width: 1180px; margin: 0 auto; }
 .past { margin-top: 12px; font-size: 13.5px; color: var(--muted); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .past i { width: 14px; height: 14px; border-radius: 4px; display: inline-block; }
 .past i.reference { background: var(--rule); } .past i.watch { background: var(--watch); } .past i.work { background: var(--work); } .past i.info { background: var(--rule); }
-.keep { font-size: 15px; color: var(--muted); margin-top: 6px; }
 
 #cantSee { margin-top: 26px; padding: 14px 16px; border-radius: 12px; border: 1px dashed var(--rule); font-size: 15px; }
 #cantSee b { display: block; margin-bottom: 2px; }
@@ -196,7 +194,7 @@ dialog legend, dialog label.lab { font-weight: 700; font-size: 14.5px; padding: 
 .seg input:checked + label { background: var(--ink); color: var(--paper); }
 .seg input:focus-visible + label { outline: 2px solid var(--accent); outline-offset: -2px; }
 dialog select { width: 100%; height: 44px; border-radius: 10px; border: 1.5px solid var(--rule); background: var(--card); padding: 0 10px; }
-dialog .row2 { display: grid; grid-template-columns: 1fr 110px; gap: 10px; }
+dialog .row2 { display: grid; grid-template-columns: minmax(0,1fr) 110px; gap: 10px; }
 dialog .cta { min-height: 48px; font-size: 16px; }
 
 @media (min-width: 700px) {
@@ -213,7 +211,9 @@ dialog .cta { min-height: 48px; font-size: 16px; }
   .controls { padding: 6px 10px 3px; }
   .controls button, #scrub { height: 36px; }
   .jumps { padding: 2px 10px 0; }
-  .jumps button { height: 30px; font-size: 13px; }
+  .jumps button { min-width: 0; height: 40px; padding: 0 2px; font-size: 12px; letter-spacing: .02em; }
+  #linesBtn, .miss button, .context .link { min-height: 40px; }
+  #linesBtn { padding-inline: 14px; }
 }
 @media (max-height: 540px) and (max-width: 899px) { .viewer { position: static; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
@@ -236,12 +236,12 @@ dialog .cta { min-height: 48px; font-size: 16px; }
     <div class="hero">
       <div>
         <h1>Find the <em>one thing</em> to fix in your golf swing</h1>
-        <p class="lede">Pick a video of one swing. Swing lab tracks your body, shows you where to look on your own video, and gives you a drill to fix it.</p>
+        <p class="lede">Choose one full swing at normal speed. Keep the camera still and your hands and feet in view from setup to finish.</p>
         <div class="go">
           <label class="cta">Choose a swing video<input class="sr" id="file" type="file" accept="video/*"></label>
-          <button class="link" id="exampleBtn" type="button">See an example first</button>
+          <button class="link" id="exampleBtn" type="button" hidden>See an example first</button>
         </div>
-        <p class="fine">Free, no sign-up. Your video is analysed on this device and never uploaded.</p>
+        <p class="fine">Your video stays on this device. You’ll need a connection to load the body tracker.</p>
       </div>
       <button class="demo" id="demo" type="button" aria-label="Open the example swing report" hidden>
         <canvas id="demoCanvas" width="840" height="840"></canvas>
@@ -251,7 +251,7 @@ dialog .cta { min-height: 48px; font-size: 16px; }
     </div>
 
     <ol class="steps3">
-      <li><b>1. It finds your swing</b><span>Setup, top of the backswing, impact and finish are picked out automatically, even from a longer clip.</span></li>
+      <li><b>1. It finds your swing</b><span>Setup, top of the backswing, estimated impact and finish are picked out automatically, even from a longer clip.</span></li>
       <li><b>2. It checks what coaches check</b><span>Compare your hips with setup and see how your posture, head and hands move.</span></li>
       <li><b>3. It tells you what to do</b><span>If a move stands out, try one drill at home and one at the range, then film again.</span></li>
     </ol>
@@ -292,7 +292,7 @@ dialog .cta { min-height: 48px; font-size: 16px; }
 
   <section id="work" hidden>
     <canvas id="workCanvas"></canvas>
-    <h2 id="workTitle">Opening your video</h2>
+    <h2 id="workTitle" role="status">Opening your video</h2>
     <p id="workNote"></p>
     <div class="bar"><i id="workBar"></i></div>
     <button class="ghost" id="workStop" type="button">Stop</button>
@@ -314,7 +314,7 @@ dialog .cta { min-height: 48px; font-size: 16px; }
       <div class="jumps" id="jumps" role="group" aria-label="Jump to a position">
         <button type="button" data-at="address">Setup</button>
         <button type="button" data-at="top">Top</button>
-        <button type="button" data-at="impact">Impact</button>
+        <button type="button" data-at="impact" aria-label="Estimated impact">≈ Impact</button>
         <button type="button" data-at="finish">Finish</button>
       </div>
     </div>
@@ -369,13 +369,14 @@ dialog .cta { min-height: 48px; font-size: 16px; }
       </div>
     </fieldset>
     <div>
-      <label class="lab" for="optSlow">Was it filmed in slow motion?</label>
-      <select id="optSlow">
+      <label class="lab" for="optSlow">Does the clip play at a constant slow speed?</label>
+      <select id="optSlow" aria-describedby="slowHelp">
         <option value="1">No, normal speed</option>
         <option value="2">Yes, 2× slower</option>
         <option value="4">Yes, 4× slower</option>
         <option value="8">Yes, 8× slower</option>
       </select>
+      <p class="fine" id="slowHelp">Leave high frame rate video at normal speed if it plays in real time. If the speed changes, ignore the timing.</p>
     </div>
     <div>
       <label class="lab" for="optHeight">Your height, for estimated distances</label>
@@ -1744,8 +1745,7 @@ function stance(E) {
     ctx.moveTo(a[0], y);
     ctx.lineTo(b[0], y);
   });
-  const v = Math.abs(a[0] - b[0]) / (Math.abs(c[0] - d[0]) || 1);
-  return `Feet ${v.toFixed(1)}\xD7 as wide as your shoulders`;
+  return `Ankles ${E.sw.m.stance.toFixed(1)}\xD7 as wide as your shoulders`;
 }
 function finish(E) {
   const { ctx, T, p, sw, lw, ink, body } = E;
@@ -1832,10 +1832,11 @@ function drawStage(ctx, P, sw, f, o) {
     skeleton(ctx, p, T, R, lw);
     ctx.globalAlpha = 1;
   }
-  const E = { ctx, T, p, sw, f, R, lw, body, w, h, rate: P.rate, units: sw.units };
-  if (sw.m.graded && o.head && !(draw2 && (c.id === "headHeight" || c.id === "headSide"))) headRings(E, INK.bone, lw, true);
+  const measured = { fx: P.x, fy: P.y, n: P.n };
+  const E = { ctx, T, p: poseAt(measured, f), sw, f, R, lw, body, w, h, rate: P.rate, units: sw.units };
+  if (sw.m.graded && o.head && P.vis[7][Math.round(f)] > 0.5 && P.vis[8][Math.round(f)] > 0.5 && !(draw2 && (c.id === "headHeight" || c.id === "headSide"))) headRings(E, INK.bone, lw, true);
   if (!draw2) return "";
-  E.pA = poseAt(P, 0.5 * (sw.idx.a0 + sw.idx.a1));
+  if (c.id === "stance" || c.id === "posture" || c.id === "lean") E.pA = poseAt(measured, 0.5 * (sw.idx.a0 + sw.idx.a1));
   E.ink = STATUS[c.status] || STATUS.info;
   return draw2(E);
 }
@@ -2035,12 +2036,13 @@ async function loadExample() {
     };
     $("demoName").textContent = f.name;
     $("demo").hidden = false;
+    $("exampleBtn").hidden = false;
   } catch (_) {
   }
 }
 function showExample() {
   if (!S.exampleRaw || S.busy) return;
-  const r = analyze(S.exampleRaw, { units: $("optUnits").value, heightCm: S.heightCm });
+  const r = analyze(S.exampleRaw, { units: $("optUnits").value });
   if (!r.ok) return;
   S.kind = "example";
   S.takes = [];
@@ -2057,14 +2059,14 @@ function fail(code) {
   return e;
 }
 var PROBLEMS = {
-  format: ["This browser could not open that video", "Try another clip. On an iPhone, clips filmed in High Efficiency format can fail in some browsers: set Camera \u2192 Formats \u2192 Most Compatible, or send the clip to yourself first so it converts."],
+  format: ["This browser could not read the video", "Try a shorter clip or export a regular H.264 MP4 on this device. For a new iPhone recording, try Settings \u2192 Camera \u2192 Formats \u2192 Most Compatible."],
   late: ["I missed your setup", "Start recording before you move. Stand still over the ball for a moment, then make one full swing."],
   incomplete: ["I missed the follow-through", "Keep recording until your hands finish high and stop moving. Leave room above your head."],
   gap: ["I lost track during the swing", "Film one golfer in good light. Keep the hands, hips and feet in view from setup through the finish."],
   nobody: ["Could not find a golfer in the picture", "The tracker needs your whole body in view, feet included, in decent light. Move the phone back a little and try again."],
   noswing: ["Could not find a full swing", "It looks for both hands going up to shoulder height or higher, coming down through the ball and finishing high. Chips and pitches do not register, and neither does a clip that starts halfway through the backswing."],
-  engine: ["The tracker could not start", "The body tracker downloads the first time you check a video, and it did not arrive. Check your connection and try again; if it keeps happening, try an up-to-date Chrome or Safari."],
-  nogl: ["This browser has graphics acceleration turned off", "The tracker needs WebGL to read video frames. Turn on hardware acceleration in the browser settings, or open this page in Chrome or Safari on your phone."]
+  engine: ["The tracker could not start", "Check your connection so the browser can download the tracker. If that fails, reload the page in a current version of Chrome or Safari."],
+  nogl: ["Graphics support is unavailable", "Try opening this page directly in Chrome or Safari. If you use a computer, check that hardware acceleration is enabled."]
 };
 function hasWebGL() {
   try {
@@ -2309,11 +2311,12 @@ function present(r, keep) {
   buildReport();
   S.lastW = 0;
   layoutStage();
-  const again = keep && sw.findings.find((f) => f.id === keep.focus);
+  const again = keep && sw.findings.find((f) => f.id === keep.focus && f.status !== "info");
   if (again) {
     select(again, false);
     setFrame(keep.frame);
   } else if (S.plan.first) select(S.plan.first, true);
+  else if (sw.m.graded) select(sw.findings.find((f) => f.id === (sw.view === "fo" ? "sway" : "earlyExt")), true);
   else {
     S.focus = null;
     pause();
@@ -2341,18 +2344,13 @@ function buildReport() {
   notes.textContent = "";
   for (const n of sw.notes) notes.append(el("li", null, n));
   notes.hidden = !sw.notes.length;
-  const count = (s) => sw.findings.filter((f) => f.status === s).length;
-  const parts = [];
-  if (count("work")) parts.push(`${count("work")} to fix`);
-  if (count("watch")) parts.push(`${count("watch")} worth checking`);
-  if (count("reference")) parts.push(`${count("reference")} for comparison`);
-  if (count("info")) parts.push(`${count("info")} not measured`);
-  const tally = $("tally");
-  tally.textContent = "";
-  tally.append(el("b", null, `${sw.findings.length} checks from this angle: `), parts.join(", ") + ".");
+  const assumption = $("optUnits").value === "cm" ? "175 cm" : "5 ft 9 in";
+  $("tally").hidden = !sw.m.graded;
+  $("tally").textContent = sw.units.assumed ? `Distances assume ${assumption}.${example ? "" : " Tap Change to set your height."} Impact is estimated from your hands.` : "Distances use your height. Impact is estimated from your hands.";
+  $("miss").hidden = !sw.m.graded;
   for (const b of $("miss").querySelectorAll("button")) b.setAttribute("aria-pressed", String(b.dataset.miss === S.miss));
   $("missNote").textContent = plan.missNote || "";
-  $("missNote").hidden = !plan.missNote;
+  $("missNote").hidden = !sw.m.graded || !plan.missNote;
   let box = $("first");
   box.textContent = "";
   $("findings").textContent = "";
@@ -2407,7 +2405,7 @@ function card(f, first) {
   head2.append(chip, el("span", "when", f.when), name, el("span", "chev"), el("span", "sr", `. ${WORD[f.status]}.`));
   h.append(head2);
   const body = el("div", "fbody");
-  body.append(el("p", "saw", f.aka && flagged ? `${f.saw} Coaches call this ${f.aka}.` : f.saw));
+  body.append(el("p", "saw", f.saw));
   if (first && S.plan.reason) body.append(el("p", "tie", S.plan.reason));
   if (f.status === "reference") {
     const rows = el("ul", "rows");
@@ -2422,20 +2420,19 @@ function card(f, first) {
     const dl = el("dl", "explain");
     const d1 = el("div"), d2 = el("div");
     d1.append(el("dt", null, "What it can cost"), el("dd", null, f.cost));
-    d2.append(el("dt", null, "One possible cause"), el("dd", null, f.why));
+    d2.append(el("dt", null, "One possible cause"), el("dd", null, f.aka ? `${f.why} Coaches call this pattern ${f.aka}.` : f.why));
     dl.append(d1, d2);
-    body.append(dl);
     const fix = el("div", "fix"), ol = el("ol");
     const step = (title, text) => {
       const li = el("li");
       li.append(el("b", null, title), text);
       ol.append(li);
     };
-    step(`At home: ${lowerFirst(f.home.name)}`, f.home.how);
-    step(`At the range: ${lowerFirst(f.range.name)}`, f.range.how);
+    step(`At home \xB7 ${lowerFirst(f.home.name)}`, f.home.how);
+    step(`At the range \xB7 ${lowerFirst(f.range.name)}`, f.range.how);
     step("Film again from the same spot", f.done);
     fix.append(el("h4", null, "Try this"), ol);
-    body.append(fix);
+    body.append(fix, dl);
   }
   const before = f.status === "info" ? [] : past(f.id);
   if (before.length) {
@@ -2453,7 +2450,7 @@ function card(f, first) {
     const open = !art.classList.contains("open") || S.focus !== f;
     art.classList.toggle("open", open);
     head2.setAttribute("aria-expanded", String(open));
-    select(f, true);
+    if (open && f.status !== "info") select(f, true);
   });
   art.append(h, body);
   return art;
@@ -2507,7 +2504,7 @@ function draw() {
   const ctx = $("overlay").getContext("2d");
   ctx.setTransform(S.dpr, 0, 0, S.dpr, 0, 0);
   const show = S.lines || S.kind !== "video";
-  const head2 = show && S.sw.m.graded;
+  const head2 = show && S.sw.m.graded && S.sw.m.head.seen && S.focus?.status !== "info";
   const text = drawStage(ctx, S.P, S.sw, S.f, {
     w: S.stageW,
     h: S.stageH,
@@ -2611,8 +2608,12 @@ function tick(now) {
   const dt = Math.min(0.1, (now - S.lastNow) / 1e3);
   S.lastNow = now;
   if (S.mode === "home" && S.demo && !document.hidden) {
-    const d = S.demo, span = d.to - d.from, holdFor = 0.9 * d.P.rate;
-    d.t = (d.t + dt * 0.5 * d.P.rate) % (span + holdFor);
+    const d = S.demo;
+    const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (still && d.still) return;
+    d.still = still;
+    const span = d.to - d.from, holdFor = 0.9 * d.P.rate;
+    d.t = still ? d.sw.idx.top - d.from : (d.t + dt * 0.5 * d.P.rate) % (span + holdFor);
     const cv = $("demoCanvas"), ctx = cv.getContext("2d");
     ctx.setTransform(2, 0, 0, 2, 0, 0);
     const text = drawStage(ctx, d.P, d.sw, d.from + Math.min(d.t, span), { w: cv.width / 2, h: cv.height / 2, vp: d.vp, backdrop: true, focus: d.focus });
