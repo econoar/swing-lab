@@ -23,7 +23,7 @@ export function diagnose(m, U, w) {
   const soften = (s) => (!m.graded ? 'info' : (m.shaky || m.offSquare > 28) && s === 'work' ? 'watch' : s);
   const ungraded = m.ungraded === 'moving'
     ? 'The picture moves too much during this swing to measure this.'
-    : 'The video starts after the swing was under way, so there is no setup position to measure this against.';
+    : 'The camera angle or direction is unclear. Check the view and film again.';
   const add = (f) => {
     if (f.status === 'info' && f.id !== 'tempo') { f.name = `${f.topic}: not measured`; f.saw = ungraded; }
     F.push(f);
@@ -372,10 +372,12 @@ export function diagnose(m, U, w) {
     // Only flag what the video can resolve: a downswing is a handful of frames, so the limits
     // widen by the timing error. (Timed from the hands, which turn round a touch before the club.)
     const slack = t.fuzzy ? Number(t.fuzzy) : 0.15;
-    const status = grade(r, [2.3 - slack, 3.6 + slack], [1.9 - slack, 4.2 + slack]);
+    const status = soften(grade(r, [2.3 - slack, 3.6 + slack], [1.9 - slack, 4.2 + slack]));
     const count = { name: 'Count it', how: 'Make practice swings counting evenly out loud: "one, two, three" on the way back and "four" as the club reaches the ball. Keep the count at the same steady pace for every club. Do it 10 times.' };
     const three = { name: 'Three speeds', how: 'Hit three balls: one with the slowest swing you can make, one with the fastest, and one in between. Repeat three times. The in-between swing is usually your best rhythm; that is the one to take to the course.' };
-    if (t.unreal) {
+    if (!m.graded) {
+      add({ ...base, status: 'info', name: 'Tempo not measured', saw: ungraded });
+    } else if (t.unreal) {
       add({
         ...base, status: 'info', name: 'Tempo not measured',
         saw: t.unreal === 'slow'
@@ -500,7 +502,7 @@ export function summarise(sw, plan) {
   if (plan.rest.length) { L.push('', 'ALSO FLAGGED'); for (const f of plan.rest) L.push(`- ${line(f)}`); }
   if (plan.good.length) { L.push('', 'GOOD'); for (const f of plan.good) L.push(`- ${line(f)}`); }
   if (plan.info.length) { L.push('', 'NOT MEASURED'); for (const f of plan.info) L.push(`- ${f.name}`); }
-  if (!sw.m.tempo.unreal) L.push('', `Tempo ${sw.tempo.ratio.toFixed(1)} to 1 (${sw.tempo.back.toFixed(2)} s back, ${sw.tempo.down.toFixed(2)} s down).`);
+  if (sw.m.graded && !sw.m.tempo.unreal) L.push('', `Tempo ${sw.tempo.ratio.toFixed(1)} to 1 (${sw.tempo.back.toFixed(2)} s back, ${sw.tempo.down.toFixed(2)} s down).`);
   for (const n of sw.notes) L.push(`Note: ${n}`);
   L.push('', `Measured from one phone video with body tracking: good to about an inch and a few degrees. It does not see the club or the ball.${sw.units.assumed ? ' Distances assume a height of 5 ft 9 in.' : ''}`);
   return L.join('\n');

@@ -501,7 +501,7 @@ function card(f, first) {
   else if (f.missTag) body.append(el('p', 'tie', `${f.missTag}.`));
   if (f.tie) body.append(el('p', 'tie', f.tie));
 
-  if (f.status !== 'info' || f.id === 'tempo') {
+  if (f.status !== 'info') {
     const rows = el('ul', 'rows');
     for (const r of f.rows) {
       const li = el('li');
@@ -595,7 +595,7 @@ function draw() {
   const head = show && S.sw.m.graded; // without a still setup there is nothing to compare the head with
   const text = drawStage(ctx, S.P, S.sw, S.f, {
     w: S.stageW, h: S.stageH, vp: S.vp, backdrop: S.kind !== 'video', skeleton: show, head,
-    focus: show && S.focus ? { id: S.focus.show, status: S.focus.status } : null,
+    focus: show && S.focus && S.focus.status !== 'info' ? { id: S.focus.show, status: S.focus.status } : null,
   });
   if (text !== S.caption) {
     S.caption = text;
@@ -621,7 +621,7 @@ function remember() {
   if (S.kind !== 'video' || !S.sw || !S.histId) return;
   const sw = S.sw;
   const all = store.get(HIST, []).filter((e) => e.id !== S.histId);
-  all.push({ id: S.histId, ts: Date.now(), view: sw.view, hand: sw.hand, f: sw.findings.map((f) => ({ id: f.id, s: f.status, t: f.rows[0].value })) });
+  all.push({ id: S.histId, ts: Date.now(), view: sw.view, hand: sw.hand, f: sw.findings.filter((f) => f.status !== 'info').map((f) => ({ id: f.id, s: f.status, t: f.rows[0].value })) });
   store.set(HIST, all.slice(-60));
 }
 

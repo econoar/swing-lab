@@ -75,3 +75,39 @@ test('fallback on missing world data and reject broken media timestamps', () => 
   raw.frames[30].t = raw.frames[29].t;
   assert.equal(analyze(raw).reason, 'format');
 });
+
+test('a pan after the top invalidates positions and timing', () => {
+  const raw = example();
+  for (const { lm } of raw.frames.slice(103)) for (let k = 0; k < 33; k++) lm[k * 4] += 0.10;
+  const [sw] = analyze(raw).swings;
+  assert.equal(sw.m.ungraded, 'moving');
+  assert.ok(sw.findings.every(f => f.status === 'info'));
+  assert.equal(prioritise(sw.findings, null, sw).first, null);
+});
+
+test('conflicting view geometry cannot switch the golfer into a different diagnosis', () => {
+  const raw = example();
+  for (const { wl } of raw.frames) for (let i = 0; i < wl.length; i += 4) {
+    [wl[i], wl[i + 2]] = [wl[i + 2], -wl[i]];
+  }
+  const [sw] = analyze(raw).swings;
+  assert.equal(sw.m.ungraded, 'unclear');
+  assert.equal(prioritise(sw.findings, null, sw).first, null);
+});
+
+test('mirroring with swapped labels and saved hand preserves the direction of hip motion', () => {
+  const raw = example();
+  const original = analyze(raw).swings[0];
+  for (const { lm, wl } of raw.frames) for (const a of [lm, wl]) {
+    for (let i = 0; i < a.length; i += 4) a[i] = (a === lm ? 1 : 0) - a[i];
+    for (let k = 7; k < 33; k += 2) for (let j = k * 4; j < k * 4 + 4; j++) {
+      [a[j], a[j + 4]] = [a[j + 4], a[j]];
+    }
+  }
+  const [sw] = analyze(raw, { hand: 'R' }).swings;
+  assert.equal(sw.say.lead, 'left');
+  assert.equal(sw.dir, -original.dir);
+  assert.ok(Math.abs(sw.m.hips.top - original.m.hips.top) < 0.01);
+  assert.ok(Math.abs(sw.m.hips.impact - original.m.hips.impact) < 0.01);
+  assert.match(sw.notes.join(' '), /mirrored/);
+});

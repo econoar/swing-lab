@@ -261,7 +261,7 @@ function refine(P, S, sw, lowBound, highBound) {
   for (let i = impact + Math.max(1, Math.round(0.2 * rate)); i < highBound; i++) {
     if (speed[i] < 0.12 * vDown && u[i] > 0.5) { finish = i; break; }
   }
-  return { a0, a1, takeaway, top, impact, exact, finish, addressSeen, k };
+  return { a0, a1, takeaway, top, impact, exact, finish, through: B?.a, addressSeen, k };
 }
 
 // Interpolation helps locate a candidate, but cannot establish an event.
@@ -340,32 +340,32 @@ function measure(P, S, ph, lowBound, highBound, opts) {
   }
   const torso2 = Math.hypot(at(S.shX) - at(S.hipX), at(S.shY) - at(S.hipY)) || 1;
   const widthRatio = (Math.abs(px(12) - px(11)) + Math.abs(px(24) - px(23))) / (2 * torso2);
-  let viewAuto;
-  if (Number.isFinite(yaw)) viewAuto = yaw > 52 ? 'dtl' : yaw < 38 ? 'fo' : (widthRatio < 0.42 ? 'dtl' : 'fo');
-  else viewAuto = widthRatio < 0.42 ? 'dtl' : 'fo';
+  const widthView = widthRatio < 0.42 ? 'dtl' : 'fo';
+  const viewAuto = yaw > 52 ? 'dtl' : yaw < 38 ? 'fo' : widthView;
   const view = opts.view === 'dtl' || opts.view === 'fo' ? opts.view : viewAuto;
-  const square = view === 'dtl' ? (Number.isFinite(yaw) ? 90 - yaw : 0) : (Number.isFinite(yaw) ? yaw : 0);
-  if (square > 28) notes.push(`The camera was about ${Math.round(square)}° off a straight ${view === 'dtl' ? 'down-the-line' : 'face-on'} view, so distances read short and nothing is marked worse than borderline. ${view === 'dtl' ? 'Stand directly behind, in line with your hands.' : 'Stand directly in front, square to your chest.'}`);
+  const square = view === 'dtl' ? 90 - yaw : yaw;
+  const unclearView = !Number.isFinite(yaw) || view !== widthView || view !== viewAuto;
+  if (unclearView) notes.push('I could not confirm the camera angle. Check the view under Change or film again from straight on or directly behind.');
+  else if (square > 28) notes.push(view === 'dtl'
+    ? 'The camera looks off line. Film from behind, in line with your hands and looking toward the target.'
+    : 'The camera looks off line. Film from directly in front, square to your chest.');
 
-  let handAuto;
-  if (view === 'fo') {
-    const toRight = Math.sign(px(12) - px(11)) || 1; // which way the golfer's right is on screen
-    handAuto = (S.hx[top] - at(S.hx)) * toRight > 0 ? 'R' : 'L';
-  } else {
-    const facing = Math.sign((0.5 * (px(31) + px(32)) - 0.5 * (px(29) + px(30))) + (px(0) - 0.5 * (px(7) + px(8)))) || 1;
-    handAuto = facing > 0 ? 'R' : 'L';
-  }
+  // Image direction and the golfer's own left/right can disagree on mirrored videos.
+  // Check the outward pass too, before the hands wrap back around in the finish.
+  const faceOn = view === 'fo';
+  const backDir = Math.sign(S.rx[top] - at(S.rx));
+  const through = Math.sign(S.rx[ph.through] - at(S.rx));
+  const toes = px(31) + px(32) - px(29) - px(30);
+  const nose = 2 * px(0) - px(7) - px(8);
+  const dir = faceOn ? -backDir : Math.sign(toes + nose);
+  const unclearDirection = !dir || (faceOn
+    ? through !== dir || Math.sign(px(12) - px(11)) !== Math.sign(px(24) - px(23))
+    : toes * nose < 0);
+  if (unclearDirection) notes.push('The body and hand positions do not give a clear direction. Film one full swing with both feet and hands in view.');
+  const handAuto = (faceOn ? backDir * (px(12) - px(11)) : dir) > 0 ? 'R' : 'L';
   const hand = opts.hand === 'R' || opts.hand === 'L' ? opts.hand : handAuto;
-  const lead = SIDE[hand === 'R' ? 'L' : 'R'], trail = SIDE[hand === 'R' ? 'R' : 'L'];
-
-  // +1 when the thing we measure toward (ball in DTL, target face-on) is to the right of the picture
-  let dir;
-  if (view === 'dtl') {
-    dir = Math.sign((0.5 * (px(31) + px(32)) - 0.5 * (px(29) + px(30))) + (px(0) - 0.5 * (px(7) + px(8)))) || 1;
-  } else {
-    const dh = px(lead.hip) - px(trail.hip), ds = px(lead.sh) - px(trail.sh);
-    dir = Math.sign(Math.abs(dh) > 0.02 * bodyPx ? dh : ds) || 1;
-  }
+  if (hand !== handAuto) notes.push('The picture looks reversed for your selected hand. Check for a mirrored video or a saved hand under Change.');
+  const lead = SIDE[handAuto === 'R' ? 'L' : 'R'], trail = SIDE[handAuto === 'R' ? 'R' : 'L'];
 
   // --- is the camera itself moving? the feet should not, so motion both feet share is the camera ---
   const footPt = (s, i) => [(P.x[s.ank][i] + P.x[s.heel][i] + P.x[s.toe][i]) / 3, (P.y[s.ank][i] + P.y[s.heel][i] + P.y[s.toe][i]) / 3];
@@ -381,15 +381,14 @@ function measure(P, S, ph, lowBound, highBound, opts) {
     return [shared(l[0] - l0[0], r[0] - t0[0]), shared(l[1] - l0[1], r[1] - t0[1])];
   };
   let drift = 0;
-  for (let i = a1; i <= top; i++) { const c = camAt(i); drift = Math.max(drift, pct(Math.hypot(c[0], c[1]))); }
+  for (let i = a0; i <= impact; i++) { const c = camAt(i); drift = Math.max(drift, pct(Math.hypot(c[0], c[1]))); }
   // Foot landmarks wander a little on their own, so only a large shared move counts as the camera.
   const shaky = drift > 4.5;
   const wild = drift > 12; // a pan or a cut to another camera: positions mean nothing
-  if (wild) notes.push('The picture moves too much during this swing (a pan, a zoom or a cut to another camera) for positions to be measured. Film with the phone propped up and still.');
-  else if (shaky) notes.push('The picture moves during the swing, which throws off the head and hip distances, so nothing is marked worse than borderline. Prop the phone up or use a tripod.');
-  const camX = new Float64Array(P.n), camY = new Float64Array(P.n);
+  if (wild) notes.push('The picture shifts too far to compare positions. Film one continuous swing with the phone propped up and still.');
+  else if (shaky) notes.push('Both feet move in the picture. Prop the phone up and film again before changing your swing.');
 
-  // --- time series for the charts (all relative to address) ---
+  // Reference lines stay at setup. Foot motion is a warning, never a correction.
   const n = P.n;
   const hip0x = at(S.hipX), hip0y = at(S.hipY), head0x = at(S.headX), head0y = at(S.headY);
   const pelvis = new Float64Array(n), headUp = new Float64Array(n), headSide = new Float64Array(n);
@@ -406,29 +405,15 @@ function measure(P, S, ph, lowBound, highBound, opts) {
   const e2 = (s, i) => angleAt(P.x[s.sh][i], P.y[s.sh][i], P.x[s.el][i], P.y[s.el][i], P.x[s.wr][i], P.y[s.wr][i]);
   const knee = view === 'dtl' || !P.hasWorld ? k2 : k3; // side-on the bend is in the picture; face-on it points at the lens
   for (let i = 0; i < n; i++) {
-    pelvis[i] = pct((S.hipX[i] - camX[i] - hip0x) * dir);
-    headUp[i] = pct(-(S.headY[i] - camY[i] - head0y));
-    headSide[i] = pct((S.headX[i] - camX[i] - head0x) * dir);
+    pelvis[i] = pct((S.hipX[i] - hip0x) * dir);
+    headUp[i] = pct(-(S.headY[i] - head0y));
+    headSide[i] = pct((S.headX[i] - head0x) * dir);
     const dx = S.shX[i] - S.hipX[i], dy = S.shY[i] - S.hipY[i];
     // DTL: forward bend toward the ball. Face on: lean away from the target.
     spine[i] = Math.atan2(dx * (view === 'dtl' ? dir : -dir), -dy) * R2D;
     kneeLead[i] = knee(lead, i);
     kneeTrail[i] = knee(trail, i);
     armLead[i] = P.hasWorld ? Math.max(e2(lead, i), e3(lead, i)) : e2(lead, i);
-  }
-
-  // --- turn, from the tracker's 3D guess ---
-  let turn = null;
-  if (P.hasWorld) {
-    const yawOf = (a, b, i) => Math.atan2(P.wz[b][i] - P.wz[a][i], P.wx[b][i] - P.wx[a][i]) * R2D;
-    const diff = (a, b) => { let d = b - a; while (d > 180) d -= 360; while (d < -180) d += 360; return Math.abs(d); };
-    const sh0 = yawOf(11, 12, Math.round(0.5 * (a0 + a1))), hp0 = yawOf(23, 24, Math.round(0.5 * (a0 + a1)));
-    turn = { shoulders: diff(sh0, yawOf(11, 12, top)), hips: diff(hp0, yawOf(23, 24, top)) };
-  }
-  if (view === 'fo') {
-    // Face on, depth is the tracker's weakest axis; how much the shoulders and hips narrow says more.
-    const narrow = (a, b) => Math.acos(clamp(Math.abs(P.x[a][top] - P.x[b][top]) / (Math.abs(px(a) - px(b)) || 1), 0, 1)) * R2D;
-    turn = { shoulders: narrow(11, 12), hips: narrow(23, 24) };
   }
 
   // --- tempo ---
@@ -472,7 +457,9 @@ function measure(P, S, ph, lowBound, highBound, opts) {
   const leadLegSeen = Math.min(at(P.vis[lead.knee]), at(P.vis[lead.ank])) > 0.7;
   const downFrames = Math.max(1, Math.round(down / frameSec));
   const m = {
-    view, graded: ph.addressSeen && !wild, ungraded: wild ? 'moving' : 'late', shaky, offSquare: square,
+    view, graded: !wild && !unclearView && !unclearDirection,
+    ungraded: wild ? 'moving' : unclearView || unclearDirection ? 'unclear' : null,
+    shaky, offSquare: square,
     tempo: {
       back, down, ratio,
       unreal: down > 0.45 ? 'slow' : down < 0.12 ? 'fast' : null, // a real downswing takes about a quarter of a second
@@ -487,7 +474,7 @@ function measure(P, S, ph, lowBound, highBound, opts) {
   };
 
   return {
-    view, viewAuto, hand, handAuto, dir, lead: hand === 'R' ? 'L' : 'R',
+    view, viewAuto, hand, handAuto, dir, lead: handAuto === 'R' ? 'L' : 'R',
     yaw, widthRatio, bodyPx, shaky, drift, notes,
     idx: { start: lowBound, a0, a1, takeaway, top, impact, finish: end, hold: end, end: highBound },
     time: { takeaway: t[takeaway], top: t[top], impact: ph.exact, finish: finishSeen ? t[end] : null },
@@ -497,7 +484,7 @@ function measure(P, S, ph, lowBound, highBound, opts) {
     hands: { x: S.hx, y: S.hy },
     ref: { hipX: hip0x, hipY: hip0y, headX: head0x, headY: head0y },
     key: { address: kA, top: kT, impact: kI },
-    turn, m, units, say,
+    m, units, say,
     findings: diagnose(m, units, say),
     labels: { view: TEXT.views[view], hand: TEXT.hands[hand] },
   };

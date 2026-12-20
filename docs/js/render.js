@@ -286,8 +286,9 @@ export function drawStage(ctx, P, sw, f, o) {
     ctx.fillStyle = 'rgba(244,246,240,0.035)'; ctx.fillRect(0, groundY, w, h - groundY);
   }
 
+  if (!P.ok[Math.floor(f)] || !P.ok[Math.ceil(f)]) return '';
   const p = poseAt(P, f);
-  const c = o.focus, draw = c && EVIDENCE[c.id];
+  const c = o.focus, draw = sw.m.graded && c && c.status !== 'info' && EVIDENCE[c.id];
   if (o.skeleton !== false) {
     ctx.globalAlpha = draw && !o.backdrop ? 0.55 : 1; // over video, step back so the evidence stands out
     skeleton(ctx, p, T, R, lw);
@@ -295,7 +296,7 @@ export function drawStage(ctx, P, sw, f, o) {
   }
   const E = { ctx, T, p, sw, f, R, lw, body, w, h, rate: P.rate, units: sw.units };
   // the head is always marked against its setup position, unless the selected finding draws it itself
-  if (o.head && !(draw && (c.id === 'headHeight' || c.id === 'headSide'))) headRings(E, INK.bone, lw, true);
+  if (sw.m.graded && o.head && !(draw && (c.id === 'headHeight' || c.id === 'headSide'))) headRings(E, INK.bone, lw, true);
   if (!draw) return '';
   E.pA = poseAt(P, 0.5 * (sw.idx.a0 + sw.idx.a1));
   E.ink = STATUS[c.status] || STATUS.info;
