@@ -151,6 +151,7 @@ function fail(code) { const e = new Error(code); e.code = code; return e; }
 
 const PROBLEMS = {
   format: ['This browser could not read the video', 'Try a shorter clip or export a regular H.264 MP4 on this device. For a new iPhone recording, try Settings → Camera → Formats → Most Compatible.'],
+  seek: ['The video stopped decoding', 'Try a shorter clip saved on this device. If it happens again, export a regular H.264 MP4 at normal speed.'],
   late: ['I missed your setup', 'Start recording before you move. Stand still over the ball for a moment, then make one full swing.'],
   incomplete: ['I missed the follow-through', 'Keep recording until your hands finish high and stop moving. Leave room above your head.'],
   gap: ['I lost track during the swing', 'Film one golfer in good light. Keep the hands, hips and feet in view from setup through the finish.'],
@@ -177,18 +178,23 @@ function setWork(title, note, frac) {
   if (frac != null) $('workBar').style.width = `${Math.round(clamp(frac, 0, 1) * 100)}%`;
 }
 
-function waitMeta(video) {
+function waitMeta(video, signal) {
   return new Promise((resolve, reject) => {
     if (video.readyState >= 1 && video.videoWidth) return resolve();
     const done = (ok) => {
       clearTimeout(timer);
       video.removeEventListener('loadedmetadata', onOk);
       video.removeEventListener('error', onErr);
-      ok ? resolve() : reject(fail('format'));
+      signal.removeEventListener('abort', onErr);
+      if (signal.aborted) reject(new DOMException('Stopped', 'AbortError'));
+      else if (ok) resolve();
+      else reject(fail('format'));
     };
     const onOk = () => done(true), onErr = () => done(false);
     const timer = setTimeout(() => done(video.readyState >= 1 && !!video.videoWidth), 15000);
+    signal.addEventListener('abort', onErr, { once: true });
     video.addEventListener('loadedmetadata', onOk);
+    if (signal.aborted) return onErr();
     video.addEventListener('error', onErr);
   });
 }
@@ -264,9 +270,9 @@ async function run(file) {
       S.url = URL.createObjectURL(file);
       video.src = S.url;
       video.load();
-      await waitMeta(video);
+      await waitMeta(video, ctl.signal);
       if (!video.videoWidth || !Number.isFinite(video.duration)) throw fail('format');
-      S.fps = (await pose.probeFps(video)) || 30;
+      S.fps = (await pose.probeFps(video, ctl.signal)) || 30;
       S.source = new pose.FrameSource(video, 720);
       const dur = video.duration;
       const W = video.videoWidth, H = video.videoHeight;
@@ -281,7 +287,7 @@ async function run(file) {
       if (!cpu) {
         // "GPU" without real graphics hardware is far slower than the processor: time it and choose
         let ms = Infinity;
-        try { ms = pose.bench(lite, await S.source.grab(Math.min(0.2, dur / 2))); } catch (_) { /* treat as unusable */ }
+        try { ms = pose.bench(lite, await S.source.grab(Math.min(0.2, dur / 2), ctl.signal)); } catch (_) { /* treat as unusable */ }
         if (ms > 120) cpu = true;
       }
       const forced = new URLSearchParams(location.search).get('model'); // for testing: ?model=heavy
@@ -314,7 +320,7 @@ async function run(file) {
       S.kind = 'video'; S.takes = takes; S.current = 0;
       openResult(r, takes[0]);
     } catch (e) {
-      if (!(e && e.name === 'AbortError')) {
+      if (!ctl.signal.aborted && e?.name !== 'AbortError') {
         showProblem(e && e.code ? e.code : 'engine');
         if (!(e && e.code)) console.error(e);
       }
@@ -351,7 +357,8 @@ async function switchTake(j) {
     openResult(r, tk);
   } catch (e) {
     setMode('report');
-    if (!(e && e.name === 'AbortError')) showProblem(e && e.code ? e.code : 'engine');
+    setFrame(S.f); // restore the frame under the previous report's evidence
+    if (!ctl.signal.aborted && e?.name !== 'AbortError') showProblem(e && e.code ? e.code : 'engine');
   } finally {
     if (S.busy === ctl) S.busy = null;
   }

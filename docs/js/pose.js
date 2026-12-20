@@ -2,7 +2,9 @@
 // and walks a <video> frame by frame. Nothing here knows about golf, and no frame leaves the device.
 const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.2.3';
 const STORE = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker';
-const { FilesetResolver, PoseLandmarker } = await import(`${MP}/vision_bundle.mjs`);
+const stopped = () => new DOMException('Stopped', 'AbortError');
+function checkStopped(signal) { if (signal?.aborted) throw stopped(); }
+const unreadable = () => Object.assign(new Error('Video frame unavailable'), { code: 'seek' });
 
 const model = (kind) => `${STORE}/pose_landmarker_${kind}/float16/latest/pose_landmarker_${kind}.task`;
 export const MODELS = {
@@ -41,7 +43,13 @@ async function fetchBytes(url, onProgress) {
 }
 
 async function build(kind, onProgress, forceCpu) {
-  if (!filesetPromise) filesetPromise = FilesetResolver.forVisionTasks(`${MP}/wasm`);
+  const { FilesetResolver, PoseLandmarker } = await import(`${MP}/vision_bundle.mjs`);
+  if (!filesetPromise) {
+    filesetPromise = FilesetResolver.forVisionTasks(`${MP}/wasm`).catch(e => {
+      filesetPromise = null;
+      throw e;
+    });
+  }
   const [fileset, bytes] = await Promise.all([filesetPromise, fetchBytes(MODELS[kind].url, onProgress)]);
   const make = (delegate) => PoseLandmarker.createFromOptions(fileset, {
     baseOptions: { modelAssetBuffer: bytes, delegate },
@@ -102,7 +110,7 @@ export class FrameSource {
     this.video = video;
     this.canvas = document.createElement('canvas');
     this.ctx = this.canvas.getContext('2d');
-    this.useRvfc = 'requestVideoFrameCallback' in HTMLVideoElement.prototype;
+    this.useRvfc = typeof video.requestVideoFrameCallback === 'function';
     this.misses = 0;
     const w = video.videoWidth, h = video.videoHeight;
     const s = Math.min(1, maxSide / Math.max(w, h));
@@ -110,19 +118,26 @@ export class FrameSource {
     this.canvas.height = Math.max(2, Math.round(h * s));
   }
 
-  seek(t) {
+  seek(t, signal) {
+    checkStopped(signal);
     const v = this.video;
     const end = Number.isFinite(v.duration) ? v.duration - 0.002 : t;
     t = Math.max(0, Math.min(t, end));
-    return new Promise((resolve) => {
+    return new Promise((resolve, reject) => {
+      let callback;
       let finished = false, seeked = false, framed = !this.useRvfc;
       let timer = 0, grace = 0;
-      const done = () => {
+      const done = (error) => {
         if (finished) return;
         finished = true;
         clearTimeout(timer); clearTimeout(grace);
         v.removeEventListener('seeked', onSeeked);
-        resolve();
+        v.removeEventListener('error', onError);
+        signal?.removeEventListener('abort', onAbort);
+        if (callback != null) v.cancelVideoFrameCallback?.(callback);
+        if (error) reject(error);
+        else if (v.seeking || v.readyState < 2 || v.error) reject(unreadable());
+        else resolve();
       };
       const check = () => { if (seeked && framed) done(); };
       const onSeeked = () => {
@@ -136,16 +151,27 @@ export class FrameSource {
         }
         check();
       };
-      if (this.useRvfc) v.requestVideoFrameCallback(() => { framed = true; this.misses = 0; check(); });
+      const onAbort = () => done(stopped());
+      const onError = () => done(unreadable());
+      signal?.addEventListener('abort', onAbort, { once: true });
+      v.addEventListener('error', onError);
       v.addEventListener('seeked', onSeeked);
-      timer = setTimeout(done, 3000);
-      v.currentTime = t;
+      timer = setTimeout(onError, 3000);
+      try {
+        if (this.useRvfc) callback = v.requestVideoFrameCallback(() => {
+          if (finished) return;
+          framed = true; this.misses = 0; check();
+        });
+        v.currentTime = t;
+      } catch { onError(); }
     });
   }
 
-  async grab(t) {
-    await this.seek(t);
-    this.ctx.drawImage(this.video, 0, 0, this.canvas.width, this.canvas.height);
+  async grab(t, signal) {
+    await this.seek(t, signal);
+    checkStopped(signal);
+    try { this.ctx.drawImage(this.video, 0, 0, this.canvas.width, this.canvas.height); }
+    catch { throw unreadable(); }
     return this.canvas;
   }
 }
@@ -153,16 +179,21 @@ export class FrameSource {
 const COMMON_FPS = [24, 25, 30, 48, 50, 60, 90, 100, 120, 240];
 
 // Plays the first moments muted and reads frame timestamps to learn the frame rate.
-export function probeFps(video) {
-  if (!('requestVideoFrameCallback' in HTMLVideoElement.prototype)) return Promise.resolve(null);
-  return new Promise((resolve) => {
+export function probeFps(video, signal) {
+  checkStopped(signal);
+  if (typeof video.requestVideoFrameCallback !== 'function') return Promise.resolve(null);
+  return new Promise((resolve, reject) => {
+    let callback;
     const times = [];
     let over = false;
     const finish = () => {
       if (over) return;
       over = true;
       clearTimeout(timer);
+      signal?.removeEventListener('abort', finish);
+      if (callback != null) video.cancelVideoFrameCallback?.(callback);
       try { video.pause(); } catch (_) { /* fine */ }
+      if (signal?.aborted) return reject(stopped());
       const d = [];
       for (let i = 1; i < times.length; i++) {
         const dt = times[i] - times[i - 1];
@@ -177,14 +208,16 @@ export function probeFps(video) {
     const onFrame = (_now, meta) => {
       if (over) return;
       times.push(meta.mediaTime);
-      if (times.length >= 20) finish(); else video.requestVideoFrameCallback(onFrame);
+      if (times.length >= 20) finish(); else callback = video.requestVideoFrameCallback(onFrame);
     };
     const timer = setTimeout(finish, 1800);
     video.muted = true;
     video.playbackRate = 1;
-    video.requestVideoFrameCallback(onFrame);
-    const p = video.play();
-    if (p && p.catch) p.catch(finish);
+    signal?.addEventListener('abort', finish, { once: true });
+    try {
+      callback = video.requestVideoFrameCallback(onFrame);
+      video.play()?.catch(finish);
+    } catch { finish(); }
   });
 }
 
@@ -201,21 +234,21 @@ function pack(list) {
 // lm is image-normalised x,y,z,visibility and wl is metres about the hips.
 export async function track({ source, entry, times, onFrame, signal }) {
   const frames = [];
-  let last = entry.base;
+  const start = entry.base;
   for (let i = 0; i < times.length; i++) {
-    if (signal?.aborted) throw new DOMException('Stopped', 'AbortError');
-    const canvas = await source.grab(times[i]);
-    let ts = entry.base + 1 + Math.round((times[i] - times[0]) * 1000);
-    if (ts <= last) ts = last + 1;
-    last = ts;
+    checkStopped(signal);
+    const canvas = await source.grab(times[i], signal);
+    checkStopped(signal);
+    // A cancelled or failed pass must never reuse a timestamp on the cached tracker.
+    const ts = Math.max(entry.base + 1, start + 1 + Math.round((times[i] - times[0]) * 1000));
+    entry.base = ts;
     let res;
     try {
       res = entry.lm.detectForVideo(canvas, ts);
     } catch (e) {
       if (entry.delegate === 'CPU') throw e;
       await toCpu(entry);
-      last = entry.base = 0;
-      ts = last = 1;
+      checkStopped(signal);
       res = entry.lm.detectForVideo(canvas, ts);
     }
     const lm = res.landmarks && res.landmarks[0];
@@ -224,6 +257,7 @@ export async function track({ source, entry, times, onFrame, signal }) {
     frames.push(f);
     onFrame?.(i, times.length, canvas, f);
   }
-  entry.base = last + 1000;
+  checkStopped(signal);
+  entry.base += 1000;
   return frames;
 }
