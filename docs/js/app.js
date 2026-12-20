@@ -83,10 +83,23 @@ function setMode(mode) {
   if (moved) window.scrollTo(0, 0);
 }
 
+function releaseVideo() {
+  if (!S.url) return;
+  const video = $('video');
+  video.removeAttribute('src');
+  video.load();
+  URL.revokeObjectURL(S.url);
+  S.url = S.source = S.raw = S.P = S.sw = S.plan = S.focus = null;
+  S.takes = [];
+  $('workCanvas').width = 0;
+  $('overlay').width = 0;
+}
+
 function goHome() {
   if (S.busy) return;
   $('problem').hidden = true;
   setMode('home');
+  releaseVideo();
 }
 
 function enterReport() {
@@ -151,6 +164,7 @@ function fail(code) { const e = new Error(code); e.code = code; return e; }
 
 const PROBLEMS = {
   format: ['This browser could not read the video', 'Try a shorter clip or export a regular H.264 MP4 on this device. For a new iPhone recording, try Settings → Camera → Formats → Most Compatible.'],
+  tracking: ['Tracking stopped during the swing', 'Try a short clip with one full swing. If it still stops, reload the page and close any other videos.'],
   seek: ['The video stopped decoding', 'Try a shorter clip saved on this device. If it happens again, export a regular H.264 MP4 at normal speed.'],
   late: ['I missed your setup', 'Start recording before you move. Stand still over the ball for a moment, then make one full swing.'],
   incomplete: ['I missed the follow-through', 'Keep recording until your hands finish high and stop moving. Leave room above your head.'],
@@ -211,29 +225,43 @@ function previewer(label, t0) {
   };
 }
 
-async function trackTimes(kind, forceCpu, times, label, signal) {
-  const pose = S.pose;
-  const loading = (k) => setWork(null, `Getting the body tracker (${pose.MODELS[k].mb} MB, first time only)…`, 0);
-  loading(kind);
-  let entry;
+async function tracker(kind, signal) {
+  const progress = p => { if (!signal.aborted) setWork(null, null, p); };
+  setWork(null, `Getting the body tracker (about ${S.pose.MODELS[kind].mb} MB)…`, 0);
   try {
-    entry = await pose.loadLandmarker(kind, (p) => setWork(null, null, p), forceCpu);
-  } catch (e) {
-    // the large model is a big download; if it does not arrive, the medium one still does the job
+    return await S.pose.loadLandmarker(kind, progress, false, signal);
+  } catch (error) {
+    if (signal.aborted) throw error;
     if (kind !== 'heavy') throw fail('engine');
-    kind = 'full';
-    if (S.fine) S.fine.kind = 'full';
-    loading('full');
-    try { entry = await pose.loadLandmarker('full', (p) => setWork(null, null, p), forceCpu); } catch (e2) { throw fail('engine'); }
+    S.fine = 'full';
+    return tracker('full', signal);
   }
-  let frames = await pose.track({ source: S.source, entry, times, signal, onFrame: previewer(label, performance.now()) });
-  const got = frames.filter((f) => f.lm).length / Math.max(1, frames.length);
-  if (got < 0.25 && entry.delegate === 'GPU') {
-    // some graphics drivers return nothing: run the same frames on the processor instead
-    try { entry = await pose.loadLandmarker(kind, null, true); } catch (e) { throw fail('engine'); }
-    frames = await pose.track({ source: S.source, entry, times, signal, onFrame: previewer(label, performance.now()) });
+}
+
+async function trackTimes(kind, times, label, signal) {
+  const pose = S.pose;
+  const entry = await tracker(kind, signal);
+  if (entry.delegate === 'GPU' && !entry.tested && times.length) {
+    const first = await S.source.grab(Math.min(0.2, S.source.video.duration / 2), signal);
+    let ms = Infinity;
+    try { ms = pose.bench(entry, first); } catch { /* use the processor */ }
+    if (ms > 120) await pose.toCpu(entry);
+    entry.tested = true;
   }
-  return { frames, delegate: entry.delegate };
+  const pass = () => pose.track({ source: S.source, entry, times, signal, onFrame: previewer(label, performance.now()) });
+  try {
+    let frames = await pass();
+    const got = frames.filter(f => f.lm).length / Math.max(1, frames.length);
+    if (got < 0.25 && entry.delegate === 'GPU') {
+      setWork(null, 'Trying the processor instead…', 0);
+      await pose.toCpu(entry);
+      frames = await pass();
+    }
+    return frames;
+  } catch (error) {
+    if (signal.aborted || error.code === 'seek') throw error;
+    throw fail('tracking');
+  }
 }
 
 const grid = (from, to, rate) => {
@@ -247,7 +275,7 @@ async function trackTake(tk, signal) {
   let rate = Math.min(S.fps, 60);
   const len = tk.to - tk.from;
   if (len * rate > 380) rate = Math.max(12, 380 / len);
-  const { frames } = await trackTimes(S.fine.kind, S.fine.cpu, grid(tk.from, tk.to, rate), 'Tracking your body', signal);
+  const frames = await trackTimes(S.fine, grid(tk.from, tk.to, rate), 'Tracking your body', signal);
   return { frames, width: video.videoWidth, height: video.videoHeight };
 }
 
@@ -261,43 +289,34 @@ async function run(file) {
     setWork('Opening your video', '', 0);
     const video = $('video');
     try {
-      if (!S.pose) {
-        try { S.pose = await import('./pose.js'); } catch (e) { throw fail('engine'); }
-      }
-      const pose = S.pose;
-      if (!hasWebGL()) throw fail('nogl');
-      if (S.url) URL.revokeObjectURL(S.url);
+      releaseVideo();
       S.url = URL.createObjectURL(file);
       video.src = S.url;
       video.load();
       await waitMeta(video, ctl.signal);
-      if (!video.videoWidth || !Number.isFinite(video.duration)) throw fail('format');
-      S.fps = (await pose.probeFps(video, ctl.signal)) || 30;
+      const dur = video.duration, W = video.videoWidth, H = video.videoHeight;
+      if (!W || !H || !Number.isFinite(dur) || dur <= 0) throw fail('format');
+      if (!hasWebGL()) throw fail('nogl');
+      S.pose ??= await import('./pose.js');
+      const pose = S.pose;
       S.source = new pose.FrameSource(video, 720);
-      const dur = video.duration;
-      const W = video.videoWidth, H = video.videoHeight;
-      // a new video: the camera angle and speed are its own, so detect them afresh
       pick('view', 'auto'); $('optSlow').value = '1';
 
-      // The small model doubles as a check on whether this device's graphics path works.
-      setWork('Getting ready', 'Getting the body tracker…', 0);
-      let lite;
-      try { lite = await pose.loadLandmarker('lite', (p) => setWork(null, null, p)); } catch (e) { throw fail('engine'); }
-      let cpu = lite.delegate === 'CPU';
-      if (!cpu) {
-        // "GPU" without real graphics hardware is far slower than the processor: time it and choose
-        let ms = Infinity;
-        try { ms = pose.bench(lite, await S.source.grab(Math.min(0.2, dur / 2), ctl.signal)); } catch (_) { /* treat as unusable */ }
-        if (ms > 120) cpu = true;
-      }
-      const forced = new URLSearchParams(location.search).get('model'); // for testing: ?model=heavy
-      S.fine = { kind: pose.MODELS[forced] ? forced : cpu ? 'full' : 'heavy', cpu };
-
+      // Short clips need only one model. Reserve Lite for a long clip's initial scan.
+      const forced = new URLSearchParams(location.search).get('model');
+      S.fine = Object.hasOwn(pose.MODELS, forced) ? forced : 'full';
+      const scan = dur > 8.5;
+      setWork('Getting ready', '', 0);
+      const [fps] = await Promise.all([
+        pose.probeFps(video, ctl.signal),
+        tracker(scan ? 'lite' : S.fine, ctl.signal),
+      ]);
+      S.fps = fps || 30;
       let takes;
-      if (dur > 8.5) {
+      if (scan) {
         setWork('Finding your swing', '', 0);
         const coarse = Math.max(4, Math.min(8, 1400 / dur));
-        const { frames } = await trackTimes('lite', cpu, grid(0, dur, coarse), 'Scanning the whole video', ctl.signal);
+        const frames = await trackTimes('lite', grid(0, dur, coarse), 'Scanning the whole video', ctl.signal);
         const found = locate({ frames, width: W, height: H });
         if (!found.swings.length) throw fail(found.tracked < 0.3 ? 'nobody' : 'noswing');
         const withAddress = found.swings.filter((s) => s.addressSeen);
@@ -317,6 +336,7 @@ async function run(file) {
         takes = list.slice(0, 12).map((s) => ({ from: takes[0].from, to: takes[0].to, near: s.time.impact, raw: takes[0].raw }));
         r = analyze(takes[0].raw, { ...readOpts(), near: takes[0].near });
       }
+      $('workCanvas').width = 0;
       S.kind = 'video'; S.takes = takes; S.current = 0;
       openResult(r, takes[0]);
     } catch (e) {
@@ -324,7 +344,9 @@ async function run(file) {
         showProblem(e && e.code ? e.code : 'engine');
         if (!(e && e.code)) console.error(e);
       }
-      setMode('home'); // the video element may hold the new file, so an earlier report cannot come back
+      ctl.abort(); // also end a concurrent video probe or download
+      setMode('home');
+      releaseVideo();
     } finally {
       if (S.busy === ctl) S.busy = null;
     }
@@ -334,7 +356,8 @@ async function run(file) {
 
 function openResult(r, tk) {
   S.raw = tk.raw; S.near = tk.near;
-  S.histId = tk.histId ??= `${Date.now()}-${S.current}`;
+  tk.histId ??= `${Date.now()}-${S.current}`;
+  S.histId = tk.histId;
   present(r);
   remember();
 }
@@ -369,7 +392,7 @@ function remeasure() {
   S.heightCm = Number($('optHeight').value) || 0;
   savePrefs();
   if (!S.raw || S.busy || S.mode !== 'report') return;
-  const opts = S.kind === 'video' ? { ...readOpts(), near: S.near } : { units: $('optUnits').value, heightCm: S.heightCm };
+  const opts = S.kind === 'video' ? { ...readOpts(), near: S.near } : { units: $('optUnits').value };
   const r = analyze(S.raw, opts);
   if (!r.ok) return;
   present(r, { frame: S.f, focus: S.focus && S.focus.id });

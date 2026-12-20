@@ -71,3 +71,19 @@ test('a retry uses increasing timestamps even after cancellation on the last fra
   await track({ source, entry, times });
   assert.deepEqual(stamps, [1, 41, 42, 82]);
 });
+
+test('a failed GPU detection retries on CPU without a second download', async () => {
+  let closed = 0;
+  const entry = {
+    base: 0, delegate: 'GPU',
+    lm: { detectForVideo() { throw new Error('lost context'); }, close() { closed++; } },
+    async make(delegate) {
+      assert.equal(delegate, 'CPU');
+      return { detectForVideo() { return {}; } };
+    },
+  };
+  const result = await track({ source: { grab: async () => ({}) }, entry, times: [0, 0.1] });
+  assert.equal(closed, 1);
+  assert.equal(entry.delegate, 'CPU');
+  assert.equal(result.length, 2);
+});

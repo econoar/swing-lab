@@ -414,13 +414,14 @@ __export(pose_exports, {
   bench: () => bench,
   loadLandmarker: () => loadLandmarker,
   probeFps: () => probeFps,
+  toCpu: () => toCpu,
   track: () => track
 });
 function checkStopped(signal) {
   if (signal?.aborted) throw stopped();
 }
-async function fetchBytes(url, onProgress) {
-  const res = await fetch(url);
+async function fetchBytes(url, onProgress, signal) {
+  const res = await fetch(url, { signal });
   if (!res.ok) throw new Error(`Could not load the pose model (${res.status}).`);
   const total = Number(res.headers.get("content-length")) || 0;
   if (!res.body) {
@@ -447,15 +448,17 @@ async function fetchBytes(url, onProgress) {
   onProgress?.(1);
   return out;
 }
-async function build(kind, onProgress, forceCpu) {
+async function build(kind, onProgress, forceCpu, signal) {
   const { FilesetResolver, PoseLandmarker } = await import(`${MP}/vision_bundle.mjs`);
+  checkStopped(signal);
   if (!filesetPromise) {
     filesetPromise = FilesetResolver.forVisionTasks(`${MP}/wasm`).catch((e) => {
       filesetPromise = null;
       throw e;
     });
   }
-  const [fileset, bytes] = await Promise.all([filesetPromise, fetchBytes(MODELS[kind].url, onProgress)]);
+  const [fileset, bytes] = await Promise.all([filesetPromise, fetchBytes(MODELS[kind].url, onProgress, signal)]);
+  checkStopped(signal);
   const make = (delegate) => PoseLandmarker.createFromOptions(fileset, {
     baseOptions: { modelAssetBuffer: bytes, delegate },
     runningMode: "VIDEO",
@@ -464,7 +467,7 @@ async function build(kind, onProgress, forceCpu) {
     minPosePresenceConfidence: 0.5,
     minTrackingConfidence: 0.5
   });
-  const entry = { kind, lm: null, delegate: "GPU", base: 0, bytes, make };
+  const entry = { kind, lm: null, delegate: "GPU", base: 0, make };
   if (!forceCpu) {
     try {
       entry.lm = await make("GPU");
@@ -481,6 +484,7 @@ async function build(kind, onProgress, forceCpu) {
     }
   }
   if (!entry.lm) {
+    checkStopped(signal);
     entry.delegate = "CPU";
     entry.lm = await make("CPU");
   }
@@ -492,22 +496,48 @@ function bench(entry, canvas, runs = 3) {
   entry.base += 1e3;
   return (performance.now() - t0) / runs;
 }
-function loadLandmarker(kind, onProgress, forceCpu = false) {
+function loadLandmarker(kind, onProgress, forceCpu = false, signal) {
+  checkStopped(signal);
   const key = kind + (forceCpu ? ":cpu" : "");
   if (!loaded.has(key)) {
-    const p = build(kind, onProgress, forceCpu);
-    p.catch(() => loaded.delete(key));
-    loaded.set(key, p);
+    const pending = build(kind, onProgress, forceCpu, signal);
+    if (!signal) loaded.set(key, pending);
+    else {
+      const cancellable = new Promise((resolve, reject) => {
+        const abort = () => reject(stopped());
+        signal.addEventListener("abort", abort, { once: true });
+        pending.then((entry) => {
+          signal.removeEventListener("abort", abort);
+          if (signal.aborted) {
+            try {
+              entry.lm.close();
+            } catch {
+            }
+          } else resolve(entry);
+        }, (error) => {
+          signal.removeEventListener("abort", abort);
+          reject(error);
+        });
+      });
+      loaded.set(key, cancellable);
+    }
+    loaded.get(key).catch(() => loaded.delete(key));
   }
   return loaded.get(key);
 }
 async function toCpu(entry) {
+  if (entry.delegate === "CPU") return;
   try {
     entry.lm.close();
   } catch (_) {
   }
-  entry.delegate = "CPU";
-  entry.lm = await entry.make("CPU");
+  try {
+    entry.lm = await entry.make("CPU");
+    entry.delegate = "CPU";
+  } catch (error) {
+    loaded.delete(entry.kind);
+    throw error;
+  }
 }
 function probeFps(video, signal) {
   checkStopped(signal);
@@ -2028,10 +2058,22 @@ function setMode(mode) {
   if (mode !== "report") pause();
   if (moved) window.scrollTo(0, 0);
 }
+function releaseVideo() {
+  if (!S.url) return;
+  const video = $("video");
+  video.removeAttribute("src");
+  video.load();
+  URL.revokeObjectURL(S.url);
+  S.url = S.source = S.raw = S.P = S.sw = S.plan = S.focus = null;
+  S.takes = [];
+  $("workCanvas").width = 0;
+  $("overlay").width = 0;
+}
 function goHome() {
   if (S.busy) return;
   $("problem").hidden = true;
   setMode("home");
+  releaseVideo();
 }
 function enterReport() {
   setMode("report");
@@ -2106,6 +2148,7 @@ function fail(code) {
 }
 var PROBLEMS = {
   format: ["This browser could not read the video", "Try a shorter clip or export a regular H.264 MP4 on this device. For a new iPhone recording, try Settings \u2192 Camera \u2192 Formats \u2192 Most Compatible."],
+  tracking: ["Tracking stopped during the swing", "Try a short clip with one full swing. If it still stops, reload the page and close any other videos."],
   seek: ["The video stopped decoding", "Try a shorter clip saved on this device. If it happens again, export a regular H.264 MP4 at normal speed."],
   late: ["I missed your setup", "Start recording before you move. Stand still over the ball for a moment, then make one full swing."],
   incomplete: ["I missed the follow-through", "Keep recording until your hands finish high and stop moving. Leave room above your head."],
@@ -2169,35 +2212,47 @@ function previewer(label, t0) {
     setWork(null, `${label}${done > 6 && left > 2 ? `: about ${left} s left` : ""}`, done / n);
   };
 }
-async function trackTimes(kind, forceCpu, times, label, signal) {
-  const pose = S.pose;
-  const loading = (k) => setWork(null, `Getting the body tracker (${pose.MODELS[k].mb} MB, first time only)\u2026`, 0);
-  loading(kind);
-  let entry;
+async function tracker(kind, signal) {
+  const progress = (p) => {
+    if (!signal.aborted) setWork(null, null, p);
+  };
+  setWork(null, `Getting the body tracker (about ${S.pose.MODELS[kind].mb} MB)\u2026`, 0);
   try {
-    entry = await pose.loadLandmarker(kind, (p) => setWork(null, null, p), forceCpu);
-  } catch (e) {
+    return await S.pose.loadLandmarker(kind, progress, false, signal);
+  } catch (error) {
+    if (signal.aborted) throw error;
     if (kind !== "heavy") throw fail("engine");
-    kind = "full";
-    if (S.fine) S.fine.kind = "full";
-    loading("full");
-    try {
-      entry = await pose.loadLandmarker("full", (p) => setWork(null, null, p), forceCpu);
-    } catch (e2) {
-      throw fail("engine");
-    }
+    S.fine = "full";
+    return tracker("full", signal);
   }
-  let frames = await pose.track({ source: S.source, entry, times, signal, onFrame: previewer(label, performance.now()) });
-  const got = frames.filter((f) => f.lm).length / Math.max(1, frames.length);
-  if (got < 0.25 && entry.delegate === "GPU") {
+}
+async function trackTimes(kind, times, label, signal) {
+  const pose = S.pose;
+  const entry = await tracker(kind, signal);
+  if (entry.delegate === "GPU" && !entry.tested && times.length) {
+    const first = await S.source.grab(Math.min(0.2, S.source.video.duration / 2), signal);
+    let ms = Infinity;
     try {
-      entry = await pose.loadLandmarker(kind, null, true);
-    } catch (e) {
-      throw fail("engine");
+      ms = pose.bench(entry, first);
+    } catch {
     }
-    frames = await pose.track({ source: S.source, entry, times, signal, onFrame: previewer(label, performance.now()) });
+    if (ms > 120) await pose.toCpu(entry);
+    entry.tested = true;
   }
-  return { frames, delegate: entry.delegate };
+  const pass = () => pose.track({ source: S.source, entry, times, signal, onFrame: previewer(label, performance.now()) });
+  try {
+    let frames = await pass();
+    const got = frames.filter((f) => f.lm).length / Math.max(1, frames.length);
+    if (got < 0.25 && entry.delegate === "GPU") {
+      setWork(null, "Trying the processor instead\u2026", 0);
+      await pose.toCpu(entry);
+      frames = await pass();
+    }
+    return frames;
+  } catch (error) {
+    if (signal.aborted || error.code === "seek") throw error;
+    throw fail("tracking");
+  }
 }
 var grid = (from, to, rate) => {
   const out = [];
@@ -2209,7 +2264,7 @@ async function trackTake(tk, signal) {
   let rate = Math.min(S.fps, 60);
   const len = tk.to - tk.from;
   if (len * rate > 380) rate = Math.max(12, 380 / len);
-  const { frames } = await trackTimes(S.fine.kind, S.fine.cpu, grid(tk.from, tk.to, rate), "Tracking your body", signal);
+  const frames = await trackTimes(S.fine, grid(tk.from, tk.to, rate), "Tracking your body", signal);
   return { frames, width: video.videoWidth, height: video.videoHeight };
 }
 async function run(file) {
@@ -2228,50 +2283,33 @@ async function run(file) {
     setWork("Opening your video", "", 0);
     const video = $("video");
     try {
-      if (!S.pose) {
-        try {
-          S.pose = await Promise.resolve().then(() => (init_pose(), pose_exports));
-        } catch (e) {
-          throw fail("engine");
-        }
-      }
-      const pose = S.pose;
-      if (!hasWebGL()) throw fail("nogl");
-      if (S.url) URL.revokeObjectURL(S.url);
+      releaseVideo();
       S.url = URL.createObjectURL(file);
       video.src = S.url;
       video.load();
       await waitMeta(video, ctl.signal);
-      if (!video.videoWidth || !Number.isFinite(video.duration)) throw fail("format");
-      S.fps = await pose.probeFps(video, ctl.signal) || 30;
+      const dur = video.duration, W = video.videoWidth, H = video.videoHeight;
+      if (!W || !H || !Number.isFinite(dur) || dur <= 0) throw fail("format");
+      if (!hasWebGL()) throw fail("nogl");
+      S.pose ??= await Promise.resolve().then(() => (init_pose(), pose_exports));
+      const pose = S.pose;
       S.source = new pose.FrameSource(video, 720);
-      const dur = video.duration;
-      const W = video.videoWidth, H = video.videoHeight;
       pick("view", "auto");
       $("optSlow").value = "1";
-      setWork("Getting ready", "Getting the body tracker\u2026", 0);
-      let lite;
-      try {
-        lite = await pose.loadLandmarker("lite", (p) => setWork(null, null, p));
-      } catch (e) {
-        throw fail("engine");
-      }
-      let cpu = lite.delegate === "CPU";
-      if (!cpu) {
-        let ms = Infinity;
-        try {
-          ms = pose.bench(lite, await S.source.grab(Math.min(0.2, dur / 2), ctl.signal));
-        } catch (_) {
-        }
-        if (ms > 120) cpu = true;
-      }
       const forced = new URLSearchParams(location.search).get("model");
-      S.fine = { kind: pose.MODELS[forced] ? forced : cpu ? "full" : "heavy", cpu };
+      S.fine = Object.hasOwn(pose.MODELS, forced) ? forced : "full";
+      const scan = dur > 8.5;
+      setWork("Getting ready", "", 0);
+      const [fps] = await Promise.all([
+        pose.probeFps(video, ctl.signal),
+        tracker(scan ? "lite" : S.fine, ctl.signal)
+      ]);
+      S.fps = fps || 30;
       let takes;
-      if (dur > 8.5) {
+      if (scan) {
         setWork("Finding your swing", "", 0);
         const coarse = Math.max(4, Math.min(8, 1400 / dur));
-        const { frames } = await trackTimes("lite", cpu, grid(0, dur, coarse), "Scanning the whole video", ctl.signal);
+        const frames = await trackTimes("lite", grid(0, dur, coarse), "Scanning the whole video", ctl.signal);
         const found = locate({ frames, width: W, height: H });
         if (!found.swings.length) throw fail(found.tracked < 0.3 ? "nobody" : "noswing");
         const withAddress = found.swings.filter((s) => s.addressSeen);
@@ -2289,6 +2327,7 @@ async function run(file) {
         takes = list.slice(0, 12).map((s) => ({ from: takes[0].from, to: takes[0].to, near: s.time.impact, raw: takes[0].raw }));
         r = analyze(takes[0].raw, { ...readOpts(), near: takes[0].near });
       }
+      $("workCanvas").width = 0;
       S.kind = "video";
       S.takes = takes;
       S.current = 0;
@@ -2298,7 +2337,9 @@ async function run(file) {
         showProblem(e && e.code ? e.code : "engine");
         if (!(e && e.code)) console.error(e);
       }
+      ctl.abort();
       setMode("home");
+      releaseVideo();
     } finally {
       if (S.busy === ctl) S.busy = null;
     }
@@ -2308,7 +2349,8 @@ async function run(file) {
 function openResult(r, tk) {
   S.raw = tk.raw;
   S.near = tk.near;
-  S.histId = tk.histId ??= `${Date.now()}-${S.current}`;
+  tk.histId ??= `${Date.now()}-${S.current}`;
+  S.histId = tk.histId;
   present(r);
   remember();
 }
@@ -2340,7 +2382,7 @@ function remeasure() {
   S.heightCm = Number($("optHeight").value) || 0;
   savePrefs();
   if (!S.raw || S.busy || S.mode !== "report") return;
-  const opts = S.kind === "video" ? { ...readOpts(), near: S.near } : { units: $("optUnits").value, heightCm: S.heightCm };
+  const opts = S.kind === "video" ? { ...readOpts(), near: S.near } : { units: $("optUnits").value };
   const r = analyze(S.raw, opts);
   if (!r.ok) return;
   present(r, { frame: S.f, focus: S.focus && S.focus.id });

@@ -16,8 +16,8 @@ export const MODELS = {
 let filesetPromise = null;
 const loaded = new Map(); // kind -> Promise<entry>
 
-async function fetchBytes(url, onProgress) {
-  const res = await fetch(url);
+async function fetchBytes(url, onProgress, signal) {
+  const res = await fetch(url, { signal });
   if (!res.ok) throw new Error(`Could not load the pose model (${res.status}).`);
   const total = Number(res.headers.get('content-length')) || 0;
   if (!res.body) {
@@ -42,15 +42,17 @@ async function fetchBytes(url, onProgress) {
   return out;
 }
 
-async function build(kind, onProgress, forceCpu) {
+async function build(kind, onProgress, forceCpu, signal) {
   const { FilesetResolver, PoseLandmarker } = await import(`${MP}/vision_bundle.mjs`);
+  checkStopped(signal);
   if (!filesetPromise) {
     filesetPromise = FilesetResolver.forVisionTasks(`${MP}/wasm`).catch(e => {
       filesetPromise = null;
       throw e;
     });
   }
-  const [fileset, bytes] = await Promise.all([filesetPromise, fetchBytes(MODELS[kind].url, onProgress)]);
+  const [fileset, bytes] = await Promise.all([filesetPromise, fetchBytes(MODELS[kind].url, onProgress, signal)]);
+  checkStopped(signal);
   const make = (delegate) => PoseLandmarker.createFromOptions(fileset, {
     baseOptions: { modelAssetBuffer: bytes, delegate },
     runningMode: 'VIDEO',
@@ -59,7 +61,7 @@ async function build(kind, onProgress, forceCpu) {
     minPosePresenceConfidence: 0.5,
     minTrackingConfidence: 0.5,
   });
-  const entry = { kind, lm: null, delegate: 'GPU', base: 0, bytes, make };
+  const entry = { kind, lm: null, delegate: 'GPU', base: 0, make };
   if (!forceCpu) {
     try {
       entry.lm = await make('GPU');
@@ -74,6 +76,7 @@ async function build(kind, onProgress, forceCpu) {
     }
   }
   if (!entry.lm) {
+    checkStopped(signal);
     entry.delegate = 'CPU';
     entry.lm = await make('CPU');
   }
@@ -88,20 +91,45 @@ export function bench(entry, canvas, runs = 3) {
   return (performance.now() - t0) / runs;
 }
 
-export function loadLandmarker(kind, onProgress, forceCpu = false) {
+export function loadLandmarker(kind, onProgress, forceCpu = false, signal) {
+  checkStopped(signal);
   const key = kind + (forceCpu ? ':cpu' : '');
   if (!loaded.has(key)) {
-    const p = build(kind, onProgress, forceCpu);
-    p.catch(() => loaded.delete(key));
-    loaded.set(key, p);
+    // Imports and delegate construction are not abortable. Release a late result
+    // without allowing it to replace a tracker created by a subsequent retry.
+    const pending = build(kind, onProgress, forceCpu, signal);
+    if (!signal) loaded.set(key, pending);
+    else {
+      const cancellable = new Promise((resolve, reject) => {
+        const abort = () => reject(stopped());
+        signal.addEventListener('abort', abort, { once: true });
+        pending.then(entry => {
+          signal.removeEventListener('abort', abort);
+          if (signal.aborted) { try { entry.lm.close(); } catch { /* already closed */ } }
+          else resolve(entry);
+        }, error => {
+          signal.removeEventListener('abort', abort);
+          reject(error);
+        });
+      });
+      loaded.set(key, cancellable);
+    }
+    loaded.get(key).catch(() => loaded.delete(key));
   }
   return loaded.get(key);
 }
 
-async function toCpu(entry) {
+export async function toCpu(entry) {
+  if (entry.delegate === 'CPU') return;
+  // Reuse the already downloaded weights. Keep just one live delegate per model.
   try { entry.lm.close(); } catch (_) { /* already gone */ }
-  entry.delegate = 'CPU';
-  entry.lm = await entry.make('CPU');
+  try {
+    entry.lm = await entry.make('CPU');
+    entry.delegate = 'CPU';
+  } catch (error) {
+    loaded.delete(entry.kind);
+    throw error;
+  }
 }
 
 // Seeks a video and hands back the frame on a canvas, scaled down for speed.

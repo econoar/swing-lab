@@ -20,8 +20,9 @@ python3 -m http.server 8000 --directory docs
 Then open http://localhost:8000.
 
 Body tracking is MediaPipe Pose Landmarker (Google, Apache 2.0). The page loads it from jsDelivr and
-the models from Google's model storage the first time a video is analysed, so that first run needs a
-connection.
+the models from Google's model storage. The first run needs a connection. Short videos use
+Full by default. Longer videos use Lite for a first pass to locate the swing, then Full for
+the selected window. Use `?model=heavy` for comparison when testing.
 
 ## Layout
 
