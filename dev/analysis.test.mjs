@@ -157,14 +157,28 @@ test('synthetic narrow profile needs a visible facing cue', () => {
   assert.equal(visible.findings.find(f => f.id === 'level').status, 'info');
 });
 
-test('suspect playback speed withholds suggestions until it can be corrected', () => {
+test('suspect playback speed withholds every verdict until it can be corrected', () => {
   const raw = example();
   for (const frame of raw.frames) frame.t *= 2;
   const [uncertain] = analyze(raw).swings;
   assert.equal(uncertain.m.tempo.unreal, 'slow');
-  assert.equal(prioritise(uncertain.findings).first, null);
+  assert.ok(uncertain.findings.every(f => f.status === 'reference' || f.status === 'info'));
   const [corrected] = analyze(raw, { slowFactor: 2 }).swings;
   assert.equal(prioritise(corrected.findings).first.id, 'sway');
+  assert.equal(corrected.findings.find(f => f.id === 'tempo').rows.length, 1);
+});
+
+test('a downswing slower than the backswing gets no verdict', () => {
+  const raw = example();
+  const { top } = analyze(raw).swings[0].idx;
+  // slow the clip down from the top onward, as phone slow-motion edits do
+  let t = 0;
+  const step = 1 / 60;
+  raw.frames.forEach((f, i) => { if (i) t += i > top ? step * 0.95 : step * 0.38; f.t = t; });
+  const [sw] = analyze(raw).swings;
+  assert.ok(sw.tempo.ratio <= 1);
+  assert.ok(sw.m.tempo.unreal);
+  assert.ok(sw.findings.every(f => f.status === 'reference' || f.status === 'info'));
 });
 
 test('multiple swings keep distinct windows and the second survives a gap in the first', () => {

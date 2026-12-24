@@ -43,25 +43,48 @@ pixels using estimated body size and the golfer's height (175 cm if unset). Thes
 comparisons with published 3D checkpoints. They can suggest a drill to try, never a diagnosis
 of a particular miss. Check the overlay against the video and judge the drill by contact.
 
+Four checks have a published mark and get a verdict. Outside the mark is "worth checking". Clearly
+inside it is "going well". Anything close enough to the mark for foot movement or rounding to
+decide it gets no verdict.
+
 - Face on at the top, the furthest trailing edge of four [Sportsbox tour ranges reported by
   MyGolfSpy](https://mygolfspy.com/news-opinion/dont-sway-off-the-ball-myth-or-fact-heres-what-tour-players-do/)
   is 1.8 inches away from the target. These are group means ± one standard deviation.
   [TPI shows why the hip centre alone can mislead](https://www.mytpi.com/articles/swing/why-pelvis-movement-on-3d-doesnt-always-indicate-sway).
-  Also look for the trail hip and knee moving away relative to the ankle.
+  Also look for the trail hip and knee moving away relative to the ankle. GOLFTEC's Nick Clearwater
+  [describes tour hips](https://golf.com/instruction/nick-clearwater-calrifies-hip-sway-misunderstanding/)
+  finishing the backswing slightly closer to the target than they started.
+- Face on at the top, the upper body should not lean toward the target.
+  [TPI](https://www.mytpi.com/improve-my-game/swing-characteristics/reverse-spine-angle) and
+  [Golf Monthly](https://www.golfmonthly.com/tips/check-golf-swing-for-no-1-cause-lower-back-pain)
+  define this by direction and give no angle. The app allows 2.5° either side of upright before it
+  says anything. That allowance is ours, for a tilted phone and tracker noise. It is not a benchmark.
 - Face on near impact, [Sportsbox](https://help.sportsbox.ai/adam-scotts-smooth-swing-achieving-tempo-power)
-  suggests about 3 to 6 inches toward the target from setup. Individual needs vary.
+  suggests about 3 to 6 inches toward the target from setup, and
+  [TPI](https://www.mytpi.com/improve-my-game/swing-characteristics/hanging-back) describes about 4.
+  Individual needs vary, and published figures do too: a lower GOLFTEC tour average, about 1.6 inches,
+  is quoted second-hand. We could not find the original.
 - Down the line, [Onform](https://onform.com/blog/fixing-your-slice-with-3d-video-analysis/)
   uses more than 2 inches toward the ball from setup to impact as a check.
   [Sportsbox](https://www.sportsbox.ai/support/article/what-is-early-extension) uses individual ranges.
 
-Comparisons are withheld when shared foot movement or rounding could account for the
-difference. Camera movement, speed changes and tracking errors can still go undetected.
-Posture, head, knee, stance, finish and hand timing are ungraded. For example,
-[club timing studies](https://www.tourtempoforce.com/wp-content/uploads/2020/07/Towards_a_Biomechanical_Understanding_of_Tempo_in_the_Golf_Swing.pdf)
-do not validate a cut-off for wrist timing. Foot pressure, club path, face and ball are unobserved.
+Verdicts are also withheld when the camera is shaky, well off square, or the timing is impossible.
+Camera movement, speed changes and tracking errors can still go undetected.
+
+Posture, head, knee, stance, finish and hand timing are shown without a verdict, for want of a mark
+that fits what a phone can see:
+
+- Timing: [one study](https://arxiv.org/pdf/physics/0611291) found 12 playing professionals between
+  about 2.5 and 3.5 to 1, using sensors in the club. The app times the hands, which is not the same.
+- Head: [a study of eight golfers](https://ojs.ub.uni-konstanz.de/cpa/article/view/1991/1859) found
+  better players moved their heads less. That is too few to set a cut-off.
+- Posture, knee, stance and finish: we found definitions and advice, but no range to grade against.
+
+Foot pressure, club path, face and ball are unobserved.
 
 Practice ideas adapt [GOLF's wall rehearsal](https://golf.com/instruction/5-golf-swing-death-moves-killing-game/),
-[Alison Curdt's chair drill](https://golf.com/instruction/drill-skills-how-a-chair-can-fix-the-problem-plaguing-70-percent-of-amateur-golfers/)
+[Alison Curdt's chair drill](https://golf.com/instruction/drill-skills-how-a-chair-can-fix-the-problem-plaguing-70-percent-of-amateur-golfers/),
+[Ben Emerson's heavy ball drill](https://www.golfmonthly.com/tips/check-golf-swing-for-no-1-cause-lower-back-pain)
 and [HackMotion's step and balance drills](https://hackmotion.com/best-golf-swing-tempo-drills/).
 These are experiments. No drill is guaranteed to fix a shot.
 

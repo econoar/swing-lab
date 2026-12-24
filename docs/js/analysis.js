@@ -482,7 +482,8 @@ function measure(raw, P, S, ph, lowBound, highBound, opts) {
     shaky, drift, offSquare: square,
     tempo: {
       back, down, ratio,
-      unreal: down > 0.45 ? 'slow' : down < 0.12 ? 'fast' : null, // a real downswing takes about a quarter of a second
+      // a real downswing takes about a quarter of a second, and is always quicker than the backswing
+      unreal: down > 0.45 ? 'slow' : down < 0.12 ? 'fast' : ratio <= 1 ? 'uneven' : null,
     },
     head: { seen: setupSeen(7, 8) && seenAt(impact, 7, 8), upTop: kT.headUp, upImpact: kI.headUp, sideTop: kT.headSide, sideImpact: kI.headSide },
     hips: { trailMoved, top: kT.pelvis, impact: kI.pelvis },

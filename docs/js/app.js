@@ -419,9 +419,9 @@ function remeasure() {
 
 // ---------- showing a report ----------
 
-const MARK = { reference: '·', watch: '!', work: '✕', info: '–' };
-const WORD = { reference: 'For comparison', watch: 'Worth checking', work: 'Needs work', info: 'Not measured' };
-const STAGE_TONE = { reference: '#f4f6f0', watch: '#ffd24a', work: '#ff7a59', info: '#f4f6f0' };
+const MARK = { good: '✓', reference: '·', watch: '!', work: '✕', info: '–' };
+const WORD = { good: 'Going well', reference: 'For comparison', watch: 'Worth checking', work: 'Needs work', info: 'Not measured' };
+const STAGE_TONE = { good: '#63e09b', reference: '#f4f6f0', watch: '#ffd24a', work: '#ff7a59', info: '#f4f6f0' };
 
 function present(r, keep) {
   S.P = r.P; S.sw = r.swings[0];
@@ -488,7 +488,7 @@ function buildReport() {
     const clean = el('article', 'finding first open');
     const h = el('h2', 'fhead');
     const name = el('span', 'name', timing ? 'Check the playback speed'
-      : unsure ? 'Film again before changing your swing' : 'No clear change to make here');
+      : unsure ? 'Film again before changing your swing' : 'Nothing clear to fix from this angle');
     name.id = 'headline';
     h.append(el('span', 'chip info', MARK.info), el('span', 'when', 'This swing'), name);
     const body = el('div', 'fbody');
@@ -496,12 +496,15 @@ function buildReport() {
       ? 'The timing looks unusual. Tap Change and check the slow-motion setting. If playback changes speed, use a normal-speed clip.'
       : unsure
       ? 'Keep the phone still and level at hand height. Include your setup, hands and feet all the way through the finish.'
-      : 'Film a shot you strike well with the same club from the same spot. Compare your hip dot at the top and near impact. Keep what works for your contact.'));
+      : sw.view === 'fo'
+      ? 'Next, film one from behind, looking toward the target. Whether your hips crowd the ball only shows from there.'
+      : 'Next, film one face on. Swaying, leaning and hanging back only show from there.'));
     clean.append(h, body);
     box.append(clean);
   }
   box = $('findings');
   if (plan.rest.length) { group('Then, one at a time'); for (const f of plan.rest) box.append(card(f, false)); }
+  if (plan.good.length) { group('What you do well'); for (const f of plan.good) box.append(card(f, false)); }
   if (plan.reference.length) { group('For comparison · ungraded'); for (const f of plan.reference) box.append(card(f, false)); }
   if (plan.info.length) { group('Not measured'); for (const f of plan.info) box.append(card(f, false)); }
 
@@ -532,7 +535,7 @@ function card(f, first) {
   const body = el('div', 'fbody');
   body.append(el('p', 'saw', f.saw));
   if (first && S.plan.reason) body.append(el('p', 'tie', S.plan.reason));
-  if (f.status === 'reference') {
+  if (f.status === 'reference' || f.status === 'good') {
     const rows = el('ul', 'rows');
     for (const r of f.rows) {
       const li = el('li');

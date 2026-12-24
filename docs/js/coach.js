@@ -1,25 +1,37 @@
+// Only checks with a published mark get a verdict: "watch" outside it, "good" clearly inside it.
 // A reference is a measured observation without a verdict. "info" means unavailable.
-// The three comparisons below are practice prompts, never proof of a fault. See README
+// The comparisons below are practice prompts, never proof of a fault. See README
 // for the sources, what they measured in 3D, and why our 2D estimates are limited.
 const TOP_AWAY_IN = 1.8; // Sportsbox via MyGolfSpy, furthest trailing edge across four groups
-const IMPACT_IN = [3, 6]; // Sportsbox, Adam Scott's Smooth Swing
+const IMPACT_IN = [3, 6]; // Sportsbox, Adam Scott's Smooth Swing. TPI's hanging back page: about 4
 const DEPTH_IN = 2; // Onform, Fixing Your Slice with 3D Video Analysis
+// TPI and Golf Monthly define this one by direction alone: the upper body should not point at the
+// target. The slack is not a benchmark. It is room for a slightly tilted phone and tracker noise.
+const LEAN_SLACK = 2.5;
 const when = { address: 'At setup', top: 'Top of the backswing', impact: 'Near impact', finish: 'At the finish' };
 const deg = (v) => `${Math.round(v)}°`;
 
 export function diagnose(m, U, w) {
   const findings = [];
   const fo = m.view === 'fo';
+  // Impossible timing puts the key moments themselves in doubt. That includes slow motion nobody
+  // has marked: stretching good swings in time changed the verdicts in 14 of 36 tries.
   const reliable = m.graded && !m.tempo.unreal && !m.shaky && m.offSquare <= 28;
-  const add = (id, topic, show, at, order, rows, saw, prompt) => {
+  const doubt = m.tempo.unreal ? 'The timing looks wrong, so the key moments may be off. No verdict until that is sorted out.'
+    : 'The camera was shaky or off to one side, so treat this as a rough guide with no verdict.';
+  // prompt: what to say when the check falls outside its published mark. good: when it is clearly inside.
+  // Both are undefined for the measurements that have no published mark.
+  const add = (id, topic, show, at, order, rows, saw, prompt, good) => {
     const base = { id, topic, show, at, order, when: id === 'tempo' ? 'The whole swing' : when[at], misses: [] };
     if (!m.graded || !rows) {
       const reason = m.ungraded === 'moving' ? 'The picture shifted during the swing.'
         : !m.graded ? 'The camera angle or direction is unclear.' : saw;
       findings.push({ ...base, status: 'info', name: topic, rows: [], saw: reason });
     } else {
-      const item = { ...base, status: 'reference', name: topic, rows, saw };
+      const graded = prompt !== undefined;
+      const item = { ...base, status: 'reference', name: topic, rows, saw: graded && !reliable ? doubt : saw };
       if (reliable && prompt) Object.assign(item, prompt, { status: 'watch' });
+      else if (reliable && good) Object.assign(item, good, { status: 'good' });
       findings.push(item);
     }
   };
@@ -30,6 +42,8 @@ export function diagnose(m, U, w) {
   // shared foot motion. No subtraction or camera correction in the reported value.
   const above = (v, limit) => U.inches(v - m.drift) > limit && U.roundedInches(v) > limit;
   const below = (v, limit) => U.inches(v + m.drift) < limit && U.roundedInches(v) < limit;
+  // "Good" has to survive the same doubts, so a value near the mark gets no verdict either way.
+  const within = (v, lo, hi) => U.inches(v - m.drift) >= lo && U.inches(v + m.drift) <= hi;
   const hidden = 'I could not see the necessary body points clearly. Keep your whole body in the picture.';
 
   if (fo) {
@@ -41,7 +55,9 @@ export function diagnose(m, U, w) {
     // TPI shows that turning around a stable trail hip can move the pelvis centre.
     // Check that the trail hip and knee moved away too, relative to the trail ankle.
     add('sway', 'Hips at the top', 'sway', 'top', 3, [row('Hip centre from setup', lateral(-away))],
-      'Some movement away early is normal. Watch whether your hips start coming back by the top.',
+      away > 0 && above(away, TOP_AWAY_IN)
+        ? `I did not see your ${w.trail} hip and knee clearly move that way too, so this may just be your turn. Compare it on your next swing.`
+        : 'Some movement away early is normal. Watch whether your hips start coming back by the top.',
       above(away, TOP_AWAY_IN) && m.hips.trailMoved && {
         name: 'Your hips are still back at the top', aka: 'a sway', misses: ['thin'],
         saw: `Your hips are about ${U.dist(away)} away from the target compared with setup. Your ${w.trail} hip and knee moved that way too.`,
@@ -50,18 +66,33 @@ export function diagnose(m, U, w) {
         home: { name: 'Turn beside a wall', how: `Stand with your ${w.trail} side a hand’s width from a wall. Cross your arms and turn back slowly. Keep that gap as your ${w.trail} hip turns behind you.` },
         range: { name: 'Rehearse, then hit', how: 'Make that turn once without a ball. Hit an easy iron shot with the same feel. Alternate and notice whether contact gets cleaner.' },
         done: `At the top, look for the hip dot closer to the dashed setup line, about ${U.mark(TOP_AWAY_IN)} away from the target or less.`,
+      }, within(away, -TOP_AWAY_IN, TOP_AWAY_IN) && {
+        name: 'Your hips stay centred going back',
+        saw: `At the top your hips are ${U.tiny(away) ? 'on the line where they started' : `${lateral(-away)}, close to where they started`}. Tour players are near their setup position by the top too.`,
       });
 
     const lean = m.spine.top;
     add('reverse', 'Upper body at the top', 'lean', 'top', 4,
       Number.isFinite(lean) ? [row('Shoulders relative to hips', Math.abs(lean) < 1.5 ? 'upright' : `${deg(Math.abs(lean))} ${lean > 0 ? 'away from' : 'toward'} the target`)] : null,
-      Number.isFinite(lean) ? 'This line joins the middle of your hips and shoulders. It cannot tell which foot carries your weight.' : hidden);
+      Number.isFinite(lean) ? 'This line joins the middle of your hips and shoulders. Yours is too close to upright to call from one camera.' : hidden,
+      lean < -LEAN_SLACK && {
+        name: 'You lean toward the target at the top', aka: 'a reverse spine angle', misses: ['slice'],
+        saw: `At the top your upper body tilts ${deg(-lean)} toward the target. Coaches want it to point slightly away.`,
+        cost: 'It can be hard to start down with your lower body from here, so your shoulders take over. Coaches link that to slices and uneven contact, and to lower back strain.',
+        why: `Your hips may be sliding away from the target while your chest stays put, or your ${w.trail} hip may not be turning behind you.`,
+        home: { name: 'Carry a heavy ball', how: `Without a club, hold your hands out as if carrying a heavy ball. Turn back slowly until you could drop it just outside your ${w.trail} foot. Feel your chest move over your ${w.trail} thigh. Turn through and repeat.` },
+        range: { name: 'Rehearse, then hit', how: `Make that turn once with a club and stop at the top. Check that your chest is over your ${w.trail} thigh. Then hit an easy half shot with the same feel.` },
+        done: `At the top, look for your upper body tilting at least ${Math.ceil(LEAN_SLACK)}° away from the target.`,
+      }, lean > LEAN_SLACK && {
+        name: 'You turn without leaning at the target',
+        saw: `At the top your upper body tilts ${deg(lean)} away from the target. That is the direction coaches look for.`,
+      });
 
     const v = m.hips.impact;
     const little = below(v, IMPACT_IN[0]), far = above(v, IMPACT_IN[1]);
     const check = `Compare with about ${U.mark(IMPACT_IN[0])} to ${U.mark(IMPACT_IN[1])} toward the target near impact. The right amount varies by golfer.`;
     add('shift', 'Hips near impact', 'shift', 'impact', 5, [row('Hip centre from setup', lateral(v))],
-      'The dot shows where your hips moved. Foot pressure is invisible here.',
+      `This is close to the edge of what coaches describe, about ${U.mark(IMPACT_IN[0])} to ${U.mark(IMPACT_IN[1])} toward the target, so I would not call it either way.`,
       little ? {
         name: 'Your hips stay back near impact', misses: ['fat'],
         saw: `Near impact your hips are ${lateral(v)}. The dashed line marks setup.`,
@@ -78,6 +109,9 @@ export function diagnose(m, U, w) {
         home: { name: 'Turn through', how: `Cross your arms. Shift gently toward your ${w.lead} foot, then turn your belt buckle toward the target. Pause in balance.` },
         range: { name: 'Hold the finish', how: 'Hit easy half shots, turning through to face the target. Hold each finish until the ball lands. Slow down if you need a step.' },
         done: check,
+      }, within(v, ...IMPACT_IN) && {
+        name: 'Your hips move forward in time',
+        saw: `Near impact your hips are ${lateral(v)}. Coaches describe about ${U.mark(IMPACT_IN[0])} to ${U.mark(IMPACT_IN[1])}.`,
       });
 
     add('head', 'Head position near impact', 'headSide', 'impact', 6,
@@ -98,7 +132,7 @@ export function diagnose(m, U, w) {
     const v = m.hips.impact;
     add('earlyExt', 'Hip depth near impact', 'hipDepth', 'impact', 5,
       [row('Hip centre from setup', move(v, 'toward the ball', 'away from the ball'))],
-      'Compare the hip dot with the dashed setup line as you turn through.',
+      `The mark coaches use is about ${U.mark(DEPTH_IN)} toward the ball. Compare the hip dot with the dashed setup line on your next swing.`,
       above(v, DEPTH_IN) && {
         name: 'Your hips move toward the ball', aka: 'early extension', misses: ['hook', 'slice', 'thin'],
         saw: `Near impact your hip centre looks about ${U.dist(v)} closer to the ball than at setup.`,
@@ -107,6 +141,9 @@ export function diagnose(m, U, w) {
         home: { name: 'Chair turns', how: `Without a club, rest your backside lightly against a sturdy chair. Turn back with your ${w.trail} side touching it. Turn through so your ${w.lead} side takes its place.` },
         range: { name: 'Make room', how: `Leave the chair behind. Hit easy half shots feeling your ${w.lead} hip move back as you turn. Check whether you strike the centre of the face more often.` },
         done: `Near impact, look for the hip dot to move no more than about ${U.mark(DEPTH_IN)} toward the ball from the dashed line.`,
+      }, within(v, -DEPTH_IN, DEPTH_IN) && {
+        name: 'Your hips keep their distance from the ball',
+        saw: `Near impact your hips are ${U.tiny(v) ? 'on the line where they started' : `only ${move(v, 'closer to the ball', 'further from the ball')}`}. That leaves your arms room to swing.`,
       });
   }
 
@@ -123,7 +160,7 @@ export function diagnose(m, U, w) {
   add('tempo', 'Hand timing', 'tempo', 'impact', 9,
     t.unreal ? null : [row('Backswing to downswing', `${t.ratio.toFixed(1)} to 1`)],
     t.unreal ? 'Check the slow-motion setting under Change. Film at normal speed if the clip changes speed.'
-      : 'This times your hands, so it can differ from club timing. Compare with a shot you struck well. A clip that changes speed distorts the ratio.');
+      : 'Timed on the club, playing professionals run about 2.5 to 3.5 to 1. This times your hands, which is not the same, so it has no grade. Compare it with a shot you struck well.');
   return findings;
 }
 
@@ -142,6 +179,7 @@ export function prioritise(findings, miss) {
     ? `This view cannot explain your ${MISS[miss]}. A coach can check the club and contact alongside this video.` : '';
   return {
     first, reason, missNote, rest: flagged.filter(f => f !== first),
+    good: ordered.filter(f => f.status === 'good'),
     reference: ordered.filter(f => f.status === 'reference'),
     info: ordered.filter(f => f.status === 'info'),
   };
@@ -158,6 +196,10 @@ export function summarise(sw, plan) {
   if (plan.first) {
     const f = plan.first;
     lines.push('', `Check first — ${f.name}`, f.saw, f.range.how, f.done);
+  }
+  if (plan.good.length) {
+    lines.push('', 'Going well');
+    for (const f of plan.good) lines.push(`• ${f.name} (${f.rows.map(r => r.value).join(', ')})`);
   }
   if (plan.rest.length || plan.reference.length) {
     lines.push('', 'Other observations');

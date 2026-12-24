@@ -142,6 +142,7 @@ main { max-width: 1180px; margin: 0 auto; }
 .finding.sel { border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink); }
 .fhead { display: grid; grid-template-columns: auto 1fr auto; gap: 2px 12px; align-items: center; width: 100%; text-align: left; background: none; border: 0; padding: 13px 14px; }
 .chip { grid-row: span 2; width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; font-weight: 700; font-size: 15px; font-family: var(--mono); }
+.chip.good { background: var(--good-bg); color: var(--good); }
 .chip.watch { background: var(--watch-bg); color: var(--watch); }
 .chip.work { background: var(--work-bg); color: var(--work); }
 .chip.reference, .chip.info { background: var(--rule); color: var(--muted); }
@@ -172,7 +173,7 @@ main { max-width: 1180px; margin: 0 auto; }
 .fix li b { display: block; }
 .past { margin-top: 12px; font-size: 13.5px; color: var(--muted); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .past i { width: 14px; height: 14px; border-radius: 4px; display: inline-block; }
-.past i.reference { background: var(--rule); } .past i.watch { background: var(--watch); } .past i.work { background: var(--work); } .past i.info { background: var(--rule); }
+.past i.good { background: var(--good); } .past i.reference { background: var(--rule); } .past i.watch { background: var(--watch); } .past i.work { background: var(--work); } .past i.info { background: var(--rule); }
 
 #cantSee { margin-top: 26px; padding: 14px 16px; border-radius: 12px; border: 1px dashed var(--rule); font-size: 15px; }
 #cantSee b { display: block; margin-bottom: 2px; }
@@ -238,12 +239,12 @@ dialog .cta { min-height: 48px; font-size: 16px; }
     <div class="hero">
       <div>
         <h1>Find the <em>one thing</em> to fix in your golf swing</h1>
-        <p class="lede">Choose one full swing at normal speed. Keep the camera still and your hands and feet in view from setup to finish.</p>
+        <p class="lede">Pick a video of one swing. Swing lab tracks your body, shows you the move most worth working on in your own video, and gives you a drill for it.</p>
         <div class="go">
           <label class="cta">Choose a swing video<input class="sr" id="file" type="file" accept="video/*"></label>
           <button class="link" id="exampleBtn" type="button" hidden>See an example first</button>
         </div>
-        <p class="fine">Your video stays on this device. You’ll need a connection to load the body tracker.</p>
+        <p class="fine">Free, no sign-up. Your video is analysed on this device and never uploaded.</p>
       </div>
       <button class="demo" id="demo" type="button" aria-label="Open the example swing report" hidden>
         <canvas id="demoCanvas" width="840" height="840"></canvas>
@@ -254,7 +255,7 @@ dialog .cta { min-height: 48px; font-size: 16px; }
 
     <ol class="steps3">
       <li><b>1. It finds your swing</b><span>Setup, top of the backswing, estimated impact and finish are picked out automatically, even from a longer clip.</span></li>
-      <li><b>2. It checks what coaches check</b><span>Compare your hips with setup and see how your posture, head and hands move.</span></li>
+      <li><b>2. It checks what coaches check</b><span>Hips, upper body, posture, head and timing. Only the ones with a published mark get a verdict.</span></li>
       <li><b>3. It tells you what to do</b><span>If a move stands out, try one drill at home and one at the range, then film again.</span></li>
     </ol>
 
@@ -263,8 +264,8 @@ dialog .cta { min-height: 48px; font-size: 16px; }
         <h2>Film it so it can be measured</h2>
         <ul>
           <li>Prop the phone up at about hand height, 8 to 10 feet away. Keep it still.</li>
-          <li><b>Face on:</b> square to your chest. Best for seeing your hips move toward or away from the target.</li>
-          <li><b>Down the line:</b> behind you, looking at the target, in line with your hands. Best for posture and standing up.</li>
+          <li><b>Face on:</b> square to your chest. Best for swaying, leaning and hanging back.</li>
+          <li><b>Down the line:</b> behind you, looking at the target, in line with your hands. Best for posture and hips crowding the ball.</li>
           <li>Get your whole body in, feet included, with room above your head.</li>
           <li>Start recording a couple of seconds before you swing. Normal speed works best.</li>
         </ul>
